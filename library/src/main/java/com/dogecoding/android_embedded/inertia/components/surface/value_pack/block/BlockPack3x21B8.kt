@@ -58,7 +58,20 @@ open class BlockPack3x21B8 {
     }
 
     protected fun setPacked(packed: ULong) {
+        val flag = data[7].toUInt() and 0x80u
         for (i in 0 until 8) data[i] = ((packed shr (i * 8)) and 0xFFuL).toUByte()
-        data[7] = (data[7].toUInt() and 0x7Fu).toUByte()
+        data[7] = ((data[7].toUInt() and 0x7Fu) or flag).toUByte()
+    }
+
+    fun getFlag(): Boolean {
+        return (data[7].toUInt() and 0x80u) != 0u
+    }
+
+    fun setFlag(value: Boolean) {
+        if (value) {
+            data[7] = (data[7].toUInt() or 0x80u).toUByte()
+        } else {
+            data[7] = (data[7].toUInt() and 0x7Fu).toUByte()
+        }
     }
 }
