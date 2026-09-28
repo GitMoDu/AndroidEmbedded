@@ -11,14 +11,15 @@ import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
-import java.nio.ShortBuffer
+import java.nio.IntBuffer
 import java.util.Locale
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
+import kotlin.math.sqrt
 
 /**
  * A GLSurfaceView that visualizes 3D orientation using an OBJ model.
- * Supports automatic centering, scaling, and runtime model loading.
+ * Supports automatic centering, scaling, runtime model loading, and MTL material colors.
  */
 open class OrientationVisualizerView(context: Context, attrs: AttributeSet? = null) :
     GLSurfaceView(context, attrs) {
@@ -95,10 +96,15 @@ open class OrientationVisualizerView(context: Context, attrs: AttributeSet? = nu
 
     /**
      * Loads an OBJ model from a raw resource.
-     * Loading is deferred to the GL thread to ensure a valid context.
+     * Automatically looks for a matching _mtl raw resource if present (e.g. orientation_shape_mtl).
      */
     fun setModelResource(resId: Int) {
-        renderer.setPendingModel(resId)
+        val entryName = try { context.resources.getResourceEntryName(resId) } catch (_: Exception) { null }
+        val mtlResId = if (entryName != null) {
+            context.resources.getIdentifier("${entryName}_mtl", "raw", context.packageName)
+        } else 0
+
+        renderer.setPendingModel(resId, if (mtlResId != 0) mtlResId else null)
     }
 
     protected inner class ModelRenderer : Renderer {
@@ -118,20 +124,22 @@ open class OrientationVisualizerView(context: Context, attrs: AttributeSet? = nu
         private var centerY = 0f
         private var centerZ = 0f
 
-        private var lightDir = floatArrayOf(-1.0f, 1.0f, 1.0f)
-        private var lightColor = floatArrayOf(1.0f, 1.0f, 0.95f)
-        private var ambient = 0.3f
+        private var lightDir = floatArrayOf(0.2f, 1.0f, 1.5f)
+        private var lightColor = floatArrayOf(1.0f, 1.0f, 1.0f)
+        private var ambient = 0.65f
 
         private var model: GLESModel? = null
         private var pendingResId: Int? = null
+        private var pendingMtlResId: Int? = null
 
         private val vPMatrix = FloatArray(16)
         private val projectionMatrix = FloatArray(16)
         private val viewMatrix = FloatArray(16)
 
-        fun setPendingModel(resId: Int) {
+        fun setPendingModel(resId: Int, mtlResId: Int? = null) {
             synchronized(this) {
                 pendingResId = resId
+                pendingMtlResId = mtlResId
             }
         }
 
@@ -178,15 +186,22 @@ open class OrientationVisualizerView(context: Context, attrs: AttributeSet? = nu
         }
 
         override fun onDrawFrame(unused: GL10) {
-            val resToLoad = synchronized(this) {
+            val (resToLoad, mtlToLoad) = synchronized(this) {
                 val res = pendingResId
+                val mtl = pendingMtlResId
                 pendingResId = null
-                res
+                pendingMtlResId = null
+                Pair(res, mtl)
             }
 
             if (resToLoad != null) {
                 try {
-                    model = GLESModel(context.resources.openRawResource(resToLoad))
+                    val objStream = context.resources.openRawResource(resToLoad)
+                    val mtlStream = if (mtlToLoad != null && mtlToLoad != 0) {
+                        context.resources.openRawResource(mtlToLoad)
+                    } else null
+
+                    model = GLESModel(objStream, mtlStream)
                 } catch (e: Exception) {
                     Log.e("OrientationVisualizer", "Failed to load model: ${e.message}")
                 }
@@ -231,11 +246,13 @@ open class OrientationVisualizerView(context: Context, attrs: AttributeSet? = nu
         override fun onSurfaceChanged(unused: GL10, width: Int, height: Int) {
             GLES30.glViewport(0, 0, width, height)
             val ratio = width.toFloat() / height.toFloat()
-            Matrix.frustumM(projectionMatrix, 0, -ratio, ratio, -1f, 1f, 3f, 15f)
+            val near = 0.5f
+            val far = 100f
+            Matrix.frustumM(projectionMatrix, 0, -ratio * near, ratio * near, -near, near, near, far)
         }
     }
 
-    protected class GLESModel(inputStream: InputStream? = null) {
+    protected class GLESModel(objStream: InputStream? = null, mtlStream: InputStream? = null) {
         companion object {
             private const val VERTEX_SHADER =
                 "#version 300 es\n" +
@@ -273,15 +290,17 @@ open class OrientationVisualizerView(context: Context, attrs: AttributeSet? = nu
         private lateinit var vertexBuffer: FloatBuffer
         private lateinit var colorBuffer: FloatBuffer
         private lateinit var normalBuffer: FloatBuffer
-        private lateinit var drawListBuffer: ShortBuffer
+        private lateinit var drawListBuffer: IntBuffer
 
         private var program = 0
         private var drawCount = 0
         private var vaoId = 0
 
+        private val materials = mutableMapOf<String, FloatArray>()
+
         init {
-            if (inputStream != null) {
-                parseObj(inputStream)
+            if (objStream != null) {
+                parseObj(objStream, mtlStream)
             } else {
                 initDefaultCube()
             }
@@ -350,7 +369,7 @@ open class OrientationVisualizerView(context: Context, attrs: AttributeSet? = nu
             GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, ibo[0])
             GLES30.glBufferData(
                 GLES30.GL_ELEMENT_ARRAY_BUFFER,
-                drawListBuffer.capacity() * 2,
+                drawListBuffer.capacity() * 4,
                 drawListBuffer,
                 GLES30.GL_STATIC_DRAW
             )
@@ -360,56 +379,158 @@ open class OrientationVisualizerView(context: Context, attrs: AttributeSet? = nu
 
         private fun initDefaultCube() {
             val coords = floatArrayOf(
-                -1f, 1f, 1f, -1f, -1f, 1f, 1f, -1f, 1f, 1f, 1f, 1f,
-                -1f, 1f, -1f, -1f, -1f, -1f, 1f, -1f, 1f, 1f, -1f
+                -1f, 1f, 1f,  -1f, -1f, 1f,   1f, -1f, 1f,   1f, 1f, 1f,
+                -1f, 1f, -1f, -1f, -1f, -1f,  1f, -1f, -1f,  1f, 1f, -1f
             )
             val colors = floatArrayOf(
-                1f, 0f, 0f, 1f, 0f, 1f, 0f, 1f, 0f, 0f, 1f, 1f, 1f, 1f, 0f, 1f,
-                1f, 0f, 1f, 1f, 0f, 1f, 1f, 1f, 1f, 1f, 1f, 1f, .5f, .5f, .5f, 1f
+                1f, 0f, 0f, 1f,  0f, 1f, 0f, 1f,  0f, 0f, 1f, 1f,  1f, 1f, 0f, 1f,
+                1f, 0f, 1f, 1f,  0f, 1f, 1f, 1f,  1f, 1f, 1f, 1f,  .5f, .5f, .5f, 1f
             )
-            val order = shortArrayOf(
+            val order = intArrayOf(
                 0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 4, 0, 3, 4, 3, 7, 5, 1,
                 2, 5, 2, 6, 4, 5, 1, 4, 1, 0, 3, 2, 6, 3, 6, 7
             )
             setupBuffers(coords, colors, order)
         }
 
-        private fun parseObj(inputStream: InputStream) {
-            val vertices = mutableListOf<Float>()
-            val indices = mutableListOf<Short>()
-            var minX = Float.MAX_VALUE;
-            var maxX = Float.MIN_VALUE
-            var minY = Float.MAX_VALUE;
-            var maxY = Float.MIN_VALUE
-            var minZ = Float.MAX_VALUE;
-            var maxZ = Float.MIN_VALUE
-
+        private fun parseMtl(inputStream: InputStream) {
+            var currentMtlName = ""
             try {
                 inputStream.bufferedReader().use { reader ->
+                    val parts = ArrayList<String>(8)
                     reader.forEachLine { line ->
-                        val trimmed = line.trim()
-                        if (trimmed.isEmpty() || trimmed.startsWith("#")) return@forEachLine
-                        val parts = trimmed.split(Regex("\\s+")).filter { it.isNotEmpty() }
+                        parseLineFast(line, parts)
                         if (parts.size < 2) return@forEachLine
 
                         when (parts[0].lowercase(Locale.ROOT)) {
+                            "newmtl" -> {
+                                currentMtlName = parts[1]
+                            }
+                            "kd" -> if (parts.size >= 4 && currentMtlName.isNotEmpty()) {
+                                val r = parts[1].toFloatOrNull() ?: 0.85f
+                                val g = parts[2].toFloatOrNull() ?: 0.85f
+                                val b = parts[3].toFloatOrNull() ?: 0.85f
+                                materials[currentMtlName] = floatArrayOf(r, g, b, 1.0f)
+                            }
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e("OrientationVisualizer", "MTL Parse error: ${e.message}")
+            }
+        }
+
+        private fun parseLineFast(line: String, parts: ArrayList<String>) {
+            parts.clear()
+            var i = 0
+            val len = line.length
+            while (i < len) {
+                while (i < len && line[i] <= ' ') i++
+                if (i >= len) break
+                if (line[i] == '#') break
+                val start = i
+                while (i < len && line[i] > ' ') i++
+                parts.add(line.substring(start, i))
+            }
+        }
+
+        private fun parseObj(objStream: InputStream, mtlStream: InputStream? = null) {
+            if (mtlStream != null) {
+                parseMtl(mtlStream)
+            }
+
+            class PrimitiveFloatList(initialCapacity: Int = 30000) {
+                var data = FloatArray(initialCapacity)
+                var size = 0
+
+                fun add(v: Float) {
+                    if (size == data.size) {
+                        data = data.copyOf(data.size * 2)
+                    }
+                    data[size++] = v
+                }
+
+                fun toFloatArray(): FloatArray = data.copyOf(size)
+            }
+
+            val rawPositions = PrimitiveFloatList(60000)
+            val rawVertexColors = PrimitiveFloatList(1000)
+
+            val finalPositions = PrimitiveFloatList(60000)
+            val finalColors = PrimitiveFloatList(80000)
+
+            var currentMtlColor = floatArrayOf(0.85f, 0.85f, 0.85f, 1.0f)
+
+            try {
+                objStream.bufferedReader().use { reader ->
+                    val parts = ArrayList<String>(16)
+                    reader.forEachLine { line ->
+                        parseLineFast(line, parts)
+                        if (parts.size < 2) return@forEachLine
+
+                        when (parts[0].lowercase(Locale.ROOT)) {
+                            "newmtl" -> {
+                                val mtlName = parts[1]
+                                materials[mtlName]?.let { currentMtlColor = it }
+                            }
+                            "kd" -> if (parts.size >= 4) {
+                                val r = parts[1].toFloatOrNull() ?: 0.85f
+                                val g = parts[2].toFloatOrNull() ?: 0.85f
+                                val b = parts[3].toFloatOrNull() ?: 0.85f
+                                currentMtlColor = floatArrayOf(r, g, b, 1.0f)
+                            }
+                            "usemtl" -> if (parts.size >= 2) {
+                                val mtlName = parts[1]
+                                materials[mtlName]?.let { currentMtlColor = it }
+                            }
                             "v" -> if (parts.size >= 4) {
-                                val x = parts[1].toFloat();
-                                val y = parts[2].toFloat();
-                                val z = parts[3].toFloat()
-                                vertices.add(x); vertices.add(y); vertices.add(z)
-                                if (x < minX) minX = x; if (x > maxX) maxX = x
-                                if (y < minY) minY = y; if (y > maxY) maxY = y
-                                if (z < minZ) minZ = z; if (z > maxZ) maxZ = z
+                                val x = parts[1].toFloatOrNull() ?: return@forEachLine
+                                val y = parts[2].toFloatOrNull() ?: return@forEachLine
+                                val z = parts[3].toFloatOrNull() ?: return@forEachLine
+                                rawPositions.add(x); rawPositions.add(y); rawPositions.add(z)
+
+                                if (parts.size >= 7) {
+                                    val r = parts[4].toFloatOrNull() ?: 0.85f
+                                    val g = parts[5].toFloatOrNull() ?: 0.85f
+                                    val b = parts[6].toFloatOrNull() ?: 0.85f
+                                    val a = if (parts.size >= 8) parts[7].toFloatOrNull() ?: 1.0f else 1.0f
+                                    rawVertexColors.add(r); rawVertexColors.add(g); rawVertexColors.add(b); rawVertexColors.add(a)
+                                }
                             }
 
                             "f" -> if (parts.size >= 4) {
-                                val fIndices =
-                                    parts.drop(1).map { (it.split("/")[0].toInt() - 1).toShort() }
-                                for (i in 1 until fIndices.size - 1) {
-                                    indices.add(fIndices[0]); indices.add(fIndices[i]); indices.add(
-                                        fIndices[i + 1]
-                                    )
+                                val totalVertices = rawPositions.size / 3
+                                if (totalVertices == 0) return@forEachLine
+
+                                val faceIndices = ArrayList<Int>(parts.size - 1)
+                                for (p in 1 until parts.size) {
+                                    val token = parts[p].split("/")[0]
+                                    val rawIdx = token.toIntOrNull() ?: continue
+                                    val zeroBased = if (rawIdx > 0) rawIdx - 1 else if (rawIdx < 0) totalVertices + rawIdx else continue
+                                    if (zeroBased in 0 until totalVertices) {
+                                        faceIndices.add(zeroBased)
+                                    }
+                                }
+
+                                for (i in 1 until faceIndices.size - 1) {
+                                    val idxs = intArrayOf(faceIndices[0], faceIndices[i], faceIndices[i + 1])
+                                    for (idx in idxs) {
+                                        finalPositions.add(rawPositions.data[idx * 3])
+                                        finalPositions.add(rawPositions.data[idx * 3 + 1])
+                                        finalPositions.add(rawPositions.data[idx * 3 + 2])
+
+                                        if (rawVertexColors.size >= (idx + 1) * 4) {
+                                            finalColors.add(rawVertexColors.data[idx * 4])
+                                            finalColors.add(rawVertexColors.data[idx * 4 + 1])
+                                            finalColors.add(rawVertexColors.data[idx * 4 + 2])
+                                            finalColors.add(rawVertexColors.data[idx * 4 + 3])
+                                        } else {
+                                            finalColors.add(currentMtlColor[0])
+                                            finalColors.add(currentMtlColor[1])
+                                            finalColors.add(currentMtlColor[2])
+                                            finalColors.add(currentMtlColor[3])
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -419,9 +540,47 @@ open class OrientationVisualizerView(context: Context, attrs: AttributeSet? = nu
                 Log.e("OrientationVisualizer", "OBJ Parse error: ${e.message}")
             }
 
-            if (vertices.isEmpty() || indices.isEmpty()) {
+            // Fallback for models exported as raw triangle vertex streams without explicit 'f' face indices
+            if (finalPositions.size < 9) {
+                if (rawPositions.size >= 9) {
+                    val count = (rawPositions.size / 9) * 9
+                    for (i in 0 until count step 3) {
+                        finalPositions.add(rawPositions.data[i])
+                        finalPositions.add(rawPositions.data[i + 1])
+                        finalPositions.add(rawPositions.data[i + 2])
+
+                        val vertIdx = i / 3
+                        if (rawVertexColors.size >= (vertIdx + 1) * 4) {
+                            finalColors.add(rawVertexColors.data[vertIdx * 4])
+                            finalColors.add(rawVertexColors.data[vertIdx * 4 + 1])
+                            finalColors.add(rawVertexColors.data[vertIdx * 4 + 2])
+                            finalColors.add(rawVertexColors.data[vertIdx * 4 + 3])
+                        } else {
+                            finalColors.add(currentMtlColor[0])
+                            finalColors.add(currentMtlColor[1])
+                            finalColors.add(currentMtlColor[2])
+                            finalColors.add(currentMtlColor[3])
+                        }
+                    }
+                }
+            }
+
+            if (finalPositions.size < 9 || finalPositions.size % 9 != 0) {
                 initDefaultCube()
                 return
+            }
+
+            var minX = Float.MAX_VALUE; var maxX = -Float.MAX_VALUE
+            var minY = Float.MAX_VALUE; var maxY = -Float.MAX_VALUE
+            var minZ = Float.MAX_VALUE; var maxZ = -Float.MAX_VALUE
+
+            for (i in 0 until finalPositions.size step 3) {
+                val x = finalPositions.data[i]
+                val y = finalPositions.data[i + 1]
+                val z = finalPositions.data[i + 2]
+                if (x < minX) minX = x; if (x > maxX) maxX = x
+                if (y < minY) minY = y; if (y > maxY) maxY = y
+                if (z < minZ) minZ = z; if (z > maxZ) maxZ = z
             }
 
             val centerX = (minX + maxX) / 2f
@@ -430,62 +589,60 @@ open class OrientationVisualizerView(context: Context, attrs: AttributeSet? = nu
             val maxDim = maxOf(maxX - minX, maxOf(maxY - minY, maxZ - minZ))
             val scaleFactor = if (maxDim != 0f) 3.0f / maxDim else 1.0f
 
-            val normalized = FloatArray(vertices.size)
-            for (i in vertices.indices step 3) {
-                normalized[i] = (vertices[i] - centerX) * scaleFactor
-                normalized[i + 1] = (vertices[i + 1] - centerY) * scaleFactor
-                normalized[i + 2] = (vertices[i + 2] - centerZ) * scaleFactor
+            val vertexCount = finalPositions.size / 3
+            val normalized = FloatArray(finalPositions.size)
+            for (i in 0 until finalPositions.size step 3) {
+                normalized[i] = (finalPositions.data[i] - centerX) * scaleFactor
+                normalized[i + 1] = (finalPositions.data[i + 1] - centerY) * scaleFactor
+                normalized[i + 2] = (finalPositions.data[i + 2] - centerZ) * scaleFactor
             }
 
-            val colors = FloatArray((vertices.size / 3) * 4) { i ->
-                when (i % 4) {
-                    0 -> 0.85f; 1 -> 0.85f; 2 -> 0.85f; else -> 1.0f
-                }
-            }
-            setupBuffers(normalized, colors, indices.toShortArray())
+            val indices = IntArray(vertexCount) { it }
+            setupBuffers(normalized, finalColors.toFloatArray(), indices)
         }
 
-        private fun setupBuffers(coords: FloatArray, colors: FloatArray, order: ShortArray) {
+        private fun setupBuffers(coords: FloatArray, colors: FloatArray, order: IntArray) {
             drawCount = order.size
 
             // Calculate Normals
             val normals = FloatArray(coords.size)
-            for (i in order.indices step 3) {
-                val i1 = order[i].toInt() * 3
-                val i2 = order[i + 1].toInt() * 3
-                val i3 = order[i + 2].toInt() * 3
+            for (i in 0 until order.size - 2 step 3) {
+                val idx1 = order[i]
+                val idx2 = order[i + 1]
+                val idx3 = order[i + 2]
 
-                val v1x = coords[i1];
-                val v1y = coords[i1 + 1];
-                val v1z = coords[i1 + 2]
-                val v2x = coords[i2];
-                val v2y = coords[i2 + 1];
-                val v2z = coords[i2 + 2]
-                val v3x = coords[i3];
-                val v3y = coords[i3 + 1];
-                val v3z = coords[i3 + 2]
+                val i1 = idx1 * 3
+                val i2 = idx2 * 3
+                val i3 = idx3 * 3
 
-                val ax = v2x - v1x;
-                val ay = v2y - v1y;
-                val az = v2z - v1z
-                val bx = v3x - v1x;
-                val by = v3y - v1y;
-                val bz = v3z - v1z
+                if (i1 + 2 < coords.size && i2 + 2 < coords.size && i3 + 2 < coords.size) {
+                    val v1x = coords[i1]; val v1y = coords[i1 + 1]; val v1z = coords[i1 + 2]
+                    val v2x = coords[i2]; val v2y = coords[i2 + 1]; val v2z = coords[i2 + 2]
+                    val v3x = coords[i3]; val v3y = coords[i3 + 1]; val v3z = coords[i3 + 2]
 
-                val nx = ay * bz - az * by
-                val ny = az * bx - ax * bz
-                val nz = ax * by - ay * bx
+                    val ax = v2x - v1x; val ay = v2y - v1y; val az = v2z - v1z
+                    val bx = v3x - v1x; val by = v3y - v1y; val bz = v3z - v1z
 
-                normals[i1] += nx; normals[i1 + 1] += ny; normals[i1 + 2] += nz
-                normals[i2] += nx; normals[i2 + 1] += ny; normals[i2 + 2] += nz
-                normals[i3] += nx; normals[i3 + 1] += ny; normals[i3 + 2] += nz
+                    val nx = ay * bz - az * by
+                    val ny = az * bx - ax * bz
+                    val nz = ax * by - ay * bx
+
+                    normals[i1] += nx; normals[i1 + 1] += ny; normals[i1 + 2] += nz
+                    normals[i2] += nx; normals[i2 + 1] += ny; normals[i2 + 2] += nz
+                    normals[i3] += nx; normals[i3 + 1] += ny; normals[i3 + 2] += nz
+                }
             }
-            for (i in normals.indices step 3) {
-                val length =
-                    Math.sqrt((normals[i] * normals[i] + normals[i + 1] * normals[i + 1] + normals[i + 2] * normals[i + 2]).toDouble())
-                        .toFloat()
-                if (length > 0) {
-                    normals[i] /= length; normals[i + 1] /= length; normals[i + 2] /= length
+
+            val maxNormalIdx = normals.size - 2
+            for (i in 0 until maxNormalIdx step 3) {
+                val nx = normals[i]
+                val ny = normals[i + 1]
+                val nz = normals[i + 2]
+                val length = sqrt(nx * nx + ny * ny + nz * nz)
+                if (length > 0f) {
+                    normals[i] /= length
+                    normals[i + 1] /= length
+                    normals[i + 2] /= length
                 }
             }
 
@@ -498,8 +655,8 @@ open class OrientationVisualizerView(context: Context, attrs: AttributeSet? = nu
             normalBuffer = ByteBuffer.allocateDirect(normals.size * 4).run {
                 order(ByteOrder.nativeOrder()).asFloatBuffer().apply { put(normals).position(0) }
             }
-            drawListBuffer = ByteBuffer.allocateDirect(order.size * 2).run {
-                order(ByteOrder.nativeOrder()).asShortBuffer().apply { put(order).position(0) }
+            drawListBuffer = ByteBuffer.allocateDirect(order.size * 4).run {
+                order(ByteOrder.nativeOrder()).asIntBuffer().apply { put(order).position(0) }
             }
         }
 
@@ -533,7 +690,7 @@ open class OrientationVisualizerView(context: Context, attrs: AttributeSet? = nu
             GLES30.glUniform1f(ambientHandle, ambient)
 
             GLES30.glBindVertexArray(vaoId)
-            GLES30.glDrawElements(GLES30.GL_TRIANGLES, drawCount, GLES30.GL_UNSIGNED_SHORT, 0)
+            GLES30.glDrawElements(GLES30.GL_TRIANGLES, drawCount, GLES30.GL_UNSIGNED_INT, 0)
             GLES30.glBindVertexArray(0)
         }
 
