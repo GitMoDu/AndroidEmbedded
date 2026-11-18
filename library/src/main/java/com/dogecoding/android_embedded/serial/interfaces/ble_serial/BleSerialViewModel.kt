@@ -56,7 +56,12 @@ class BleSerialViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val handler = Handler(Looper.getMainLooper())
 
-    private val stopScanRunnable = Runnable { stopScan() }
+    private var isPersistentScan: Boolean = false
+    private var scanCycleCount: Int = 0
+    private var activeFilters: List<ScanFilter> = emptyList()
+
+    private val scanCycleRunnable = Runnable { runScanCycle() }
+    private val stopScanWindowRunnable = Runnable { stopScanWindow() }
 
     private val rssiRunnable = object : Runnable {
         override fun run() {
@@ -88,32 +93,110 @@ class BleSerialViewModel(application: Application) : AndroidViewModel(applicatio
         override fun onScanFailed(errorCode: Int) {
             Log.e("BleScan", "Scan failed with error: $errorCode")
             _isScanning.postValue(false)
-            handler.removeCallbacks(stopScanRunnable)
+            handler.removeCallbacks(stopScanWindowRunnable)
+            if (isPersistentScan && errorCode != SCAN_FAILED_ALREADY_STARTED) {
+                handler.removeCallbacks(scanCycleRunnable)
+                handler.postDelayed(scanCycleRunnable, 10_000L)
+            }
         }
     }
 
-    fun startScan(filters: List<ScanFilter> = listOf()) {
-        if (_isScanning.value == true) return
+    fun startScan(filters: List<ScanFilter> = listOf(), persistent: Boolean = true) {
+        activeFilters = filters
+        isPersistentScan = persistent
+        scanCycleCount = 0
+        handler.removeCallbacks(scanCycleRunnable)
+        handler.removeCallbacks(stopScanWindowRunnable)
 
         _discoveredDevices.value = emptyList()
-        val scanner = bluetoothAdapter?.bluetoothLeScanner ?: return
+        runScanCycle()
+    }
 
-        val settings =
-            ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
+    private fun runScanCycle() {
+        if (_connectionState.value == ConnectionState.CONNECTED || _connectionState.value == ConnectionState.CONNECTING) {
+            stopScan()
+            return
+        }
 
-        _isScanning.value = true
-        scanner.startScan(filters, settings, scanCallback)
+        val scanner = bluetoothAdapter?.bluetoothLeScanner
+        if (scanner == null) {
+            _isScanning.postValue(false)
+            return
+        }
 
-        handler.postDelayed(stopScanRunnable, SCAN_PERIOD)
+        // Determine scan mode and active duration based on cycle count:
+        // Cycle 0: Low Latency initial scan (10s active scan)
+        // Cycle 1..3: Balanced scan (8s active scan, 5s pause)
+        // Cycle >= 4: Low Power persistent scan (8s active scan, 10s pause)
+        val scanMode = when {
+            scanCycleCount == 0 -> ScanSettings.SCAN_MODE_LOW_LATENCY
+            scanCycleCount < 4 -> ScanSettings.SCAN_MODE_BALANCED
+            else -> ScanSettings.SCAN_MODE_LOW_POWER
+        }
+
+        val scanDurationMs = when {
+            scanCycleCount == 0 -> INITIAL_SCAN_DURATION
+            else -> BACKOFF_SCAN_DURATION
+        }
+
+        val settings = ScanSettings.Builder().setScanMode(scanMode).build()
+
+        try {
+            if (_isScanning.value != true) {
+                _isScanning.value = true
+                scanner.startScan(activeFilters, settings, scanCallback)
+                Log.d("BleScan", "Started scan cycle #$scanCycleCount (mode=$scanMode)")
+            }
+        } catch (e: Exception) {
+            Log.e("BleScan", "Error starting BLE scan: ${e.message}")
+            _isScanning.postValue(false)
+            if (isPersistentScan) {
+                handler.postDelayed(scanCycleRunnable, 10_000L)
+            }
+            return
+        }
+
+        scanCycleCount++
+        handler.removeCallbacks(stopScanWindowRunnable)
+        handler.postDelayed(stopScanWindowRunnable, scanDurationMs)
+    }
+
+    private fun stopScanWindow() {
+        handler.removeCallbacks(stopScanWindowRunnable)
+        if (_isScanning.value == true) {
+            try {
+                bluetoothAdapter?.bluetoothLeScanner?.stopScan(scanCallback)
+            } catch (e: Exception) {
+                Log.e("BleScan", "Error stopping BLE scan: ${e.message}")
+            }
+            _isScanning.postValue(false)
+        }
+
+        if (isPersistentScan && _connectionState.value == ConnectionState.DISCONNECTED && _connectedDevice.value == null) {
+            val pauseDurationMs = when {
+                scanCycleCount == 1 -> 3_000L
+                scanCycleCount < 4 -> 5_000L
+                else -> 10_000L
+            }
+            Log.d("BleScan", "Scheduling next scan cycle in ${pauseDurationMs}ms (cycle #$scanCycleCount)")
+            handler.removeCallbacks(scanCycleRunnable)
+            handler.postDelayed(scanCycleRunnable, pauseDurationMs)
+        }
     }
 
     fun stopScan() {
-        if (_isScanning.value == false) return
-
-        handler.removeCallbacks(stopScanRunnable)
-        val scanner = bluetoothAdapter?.bluetoothLeScanner
-        scanner?.stopScan(scanCallback)
-        _isScanning.postValue(false)
+        isPersistentScan = false
+        scanCycleCount = 0
+        handler.removeCallbacks(scanCycleRunnable)
+        handler.removeCallbacks(stopScanWindowRunnable)
+        if (_isScanning.value == true) {
+            try {
+                bluetoothAdapter?.bluetoothLeScanner?.stopScan(scanCallback)
+            } catch (e: Exception) {
+                Log.e("BleScan", "Error stopping BLE scan: ${e.message}")
+            }
+            _isScanning.postValue(false)
+        }
     }
 
     private fun updateState() {
@@ -228,7 +311,8 @@ class BleSerialViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     companion object {
-        private val SCAN_PERIOD: Long = 10000
-        private val RSSI_UPDATE_INTERVAL: Long = 2000
+        private const val INITIAL_SCAN_DURATION: Long = 10000
+        private const val BACKOFF_SCAN_DURATION: Long = 8000
+        private const val RSSI_UPDATE_INTERVAL: Long = 2000
     }
 }
