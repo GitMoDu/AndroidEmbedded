@@ -18,6 +18,7 @@ import com.dogecoding.android_embedded.inertia.components.storage.fram.log.FramL
 import com.dogecoding.android_embedded.inertia.components.storage.little_fs.log.LittleFsLogFormatter
 import com.dogecoding.android_embedded.inertia.components.task_profiler.log.TaskProfilerLogFormatter
 import com.dogecoding.android_embedded.inertia.components.uart_interface.log.UartInterfaceLogFormatter
+import com.dogecoding.android_embedded.inertia.drivers.distance.vl6180x.log.Vl6180xLogFormatter
 import com.dogecoding.android_embedded.inertia.drivers.hardware_interface.i2c.log.I2cLogFormatter
 import com.dogecoding.android_embedded.inertia.drivers.hardware_interface.serial.log.SerialLogFormatter
 import com.dogecoding.android_embedded.inertia.drivers.hardware_interface.spi.log.SpiLogFormatter
@@ -75,6 +76,7 @@ object InertiaLogFormatter {
         // Sensors
         LogFormatter.registerFormatter(Mpu6050LogFormatter())
         LogFormatter.registerFormatter(Mtf0xLogFormatter())
+        LogFormatter.registerFormatter(Vl6180xLogFormatter())
 
         // Uart
         LogFormatter.registerFormatter(Vg6328aLogFormatter())

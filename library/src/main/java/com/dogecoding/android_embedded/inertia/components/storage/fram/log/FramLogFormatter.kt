@@ -11,8 +11,13 @@ class FramLogFormatter : TagLogFormatter(Model.LOG_TAG) {
         val builder = SpannableStringBuilder()
         builder.append("[FRAM] ")
 
-        val message = when (log.code) {
-            else -> "Unknown Code(${log.code})"
+        val logCode = Model.LogCodeEnum.entries.getOrNull(log.code)
+        val message = when (logCode) {
+            Model.LogCodeEnum.Unavailable -> "❌ Unavailable"
+            Model.LogCodeEnum.RepositoryStartFailed -> "❌ RepositoryStartFailed"
+            Model.LogCodeEnum.LogStartFailed -> "❌ LogStartFailed"
+            Model.LogCodeEnum.DefaultCalibrationWriteFailed -> "❌ DefaultCalibrationWriteFailed"
+            null -> "Unknown Code(${log.code})"
         }
 
         builder.append(message)

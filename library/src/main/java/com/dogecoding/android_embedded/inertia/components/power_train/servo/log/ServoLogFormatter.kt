@@ -11,8 +11,12 @@ class ServoLogFormatter : TagLogFormatter(Model.LOG_TAG) {
         val builder = SpannableStringBuilder()
         builder.append("[Servo] ")
 
-        val message = when (log.code) {
-            else -> "Unknown Code(${log.code})"
+        val logCode = Model.LogCodeEnum.entries.getOrNull(log.code)
+        val message = when (logCode) {
+            Model.LogCodeEnum.CalibrationLoadFailed -> "⚠️ CalibrationLoadFailed"
+            Model.LogCodeEnum.CalibrationSaveFailed -> "⚠️ CalibrationSaveFailed"
+            Model.LogCodeEnum.ServoSetFailed -> "⚠️ ServoSetFailed"
+            null -> "Unknown Code(${log.code})"
         }
 
         builder.append(message)
