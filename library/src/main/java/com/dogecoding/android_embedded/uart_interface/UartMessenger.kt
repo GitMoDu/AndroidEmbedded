@@ -103,13 +103,11 @@ class UartMessenger(
                 serialInterface.serialWrite(PacketEndMarker)
                 serialInterface.serialWrite(outBuffer, size + 1)
                 serialInterface.serialWrite(PacketEndMarker)
-
                 return true
             }
         }
 
-        Log.d(TAG, "SendMessage failed")
-
+        Log.d(TAG, "SendMessage failed (connected=${isConnected()}, size=$size)")
         return false
     }
 
@@ -164,7 +162,7 @@ class UartMessenger(
                 receiveListener?.onMessageReceived(header, null)
             }
         } catch (ex: Exception) {
-            Log.e(TAG, ex.message.toString())
+            Log.e(TAG, "deliverMessage error: ${ex.message}")
         }
     }
 
@@ -179,6 +177,7 @@ class UartMessenger(
             )).toUShort()
 
             val payloadSize = size - Format.Payload.index
+            val headerInt = message[Format.Header.index].toInt()
 
             if (crc == match) {
                 if (UseAsyncDeliver) {
@@ -196,7 +195,7 @@ class UartMessenger(
                         )
                     }
                     if (!pushed) {
-                        Log.d(TAG, "Async message dropped, no free slots.")
+                        Log.w(TAG, "Async message dropped, no free slots for header=$headerInt")
                     }
                 } else {
                     deliverMessage(
@@ -205,9 +204,9 @@ class UartMessenger(
                     )
                 }
             } else {
-                Log.d(
+                Log.w(
                     TAG,
-                    "Invalid message CRC for header ${message[Format.Header.index]} payloadSize $payloadSize"
+                    "Invalid message CRC for header $headerInt: computed=$crc, expected=$match, payloadSize=$payloadSize"
                 )
             }
         }

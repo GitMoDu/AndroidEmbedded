@@ -140,11 +140,29 @@ class BleConnectDialog : DialogFragment() {
     override fun onStart() {
         super.onStart()
         if (scanOnShow) {
-            bleSerialViewModel.startScan(filters)
+            if (bleSerialViewModel.isBluetoothEnabled()) {
+                bleSerialViewModel.startScan(filters)
+            } else {
+                Toast.makeText(
+                    requireContext(),
+                    R.string.bluetooth_disabled_warning,
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
         }
     }
 
     private fun checkAndStartScan() {
+        if (!bleSerialViewModel.isBluetoothEnabled()) {
+            Toast.makeText(
+                requireContext(),
+                R.string.bluetooth_disabled_warning,
+                Toast.LENGTH_SHORT
+            ).show()
+            binding.scanButton.isEnabled = true
+            return
+        }
+
         val permissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             arrayOf(
                 Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT

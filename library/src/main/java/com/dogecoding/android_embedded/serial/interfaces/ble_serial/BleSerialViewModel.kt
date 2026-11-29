@@ -9,7 +9,11 @@ import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -50,6 +54,43 @@ class BleSerialViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _rssi = MutableLiveData<Int?>(null)
     val rssi: LiveData<Int?> = _rssi
+
+    private val _isBluetoothEnabled = MutableLiveData<Boolean>(bluetoothAdapter?.isEnabled == true)
+    val isBluetoothEnabled: LiveData<Boolean> = _isBluetoothEnabled
+
+    fun isBluetoothEnabled(): Boolean = bluetoothAdapter?.isEnabled == true
+
+    private val bluetoothStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == BluetoothAdapter.ACTION_STATE_CHANGED) {
+                val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+                val enabled = state == BluetoothAdapter.STATE_ON
+                _isBluetoothEnabled.postValue(enabled)
+                if (!enabled) {
+                    stopScan()
+                } else {
+                    if (isPersistentScan && _connectionState.value == ConnectionState.DISCONNECTED && _connectedDevice.value == null) {
+                        scanCycleCount = 0
+                        handler.removeCallbacks(scanCycleRunnable)
+                        handler.post(scanCycleRunnable)
+                    }
+                }
+            }
+        }
+    }
+
+    init {
+        try {
+            val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                application.registerReceiver(bluetoothStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                application.registerReceiver(bluetoothStateReceiver, filter)
+            }
+        } catch (e: Exception) {
+            Log.e("BleScan", "Error registering bluetoothStateReceiver: ${e.message}")
+        }
+    }
 
     private var bleSerial: BleSerial<*>? = null
     val currentBleSerial: BleSerial<*>? get() = bleSerial
@@ -115,6 +156,12 @@ class BleSerialViewModel(application: Application) : AndroidViewModel(applicatio
     private fun runScanCycle() {
         if (_connectionState.value == ConnectionState.CONNECTED || _connectionState.value == ConnectionState.CONNECTING) {
             stopScan()
+            return
+        }
+
+        if (bluetoothAdapter?.isEnabled != true) {
+            _isBluetoothEnabled.postValue(false)
+            _isScanning.postValue(false)
             return
         }
 
@@ -220,6 +267,9 @@ class BleSerialViewModel(application: Application) : AndroidViewModel(applicatio
         } else {
             stopRssiUpdates()
             _rssi.postValue(null)
+            if (!isConnecting) {
+                _discoveredDevices.postValue(emptyList())
+            }
         }
     }
 
@@ -249,7 +299,11 @@ class BleSerialViewModel(application: Application) : AndroidViewModel(applicatio
         manager: T
     ): BleSerial<T> {
         // Clean up any existing connection
-        bleSerial?.disconnect()
+        if (bleSerial != null) {
+            val oldSerial = bleSerial
+            bleSerial = null
+            oldSerial?.disconnect()
+        }
 
         val newBleSerial = BleSerial(
             device = device,
@@ -265,6 +319,16 @@ class BleSerialViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                     bleSerial = null
                     updateState()
+
+                    // Automatically resume scanning after disconnect
+                    if (isPersistentScan || !getLastDeviceAddress().isNullOrEmpty()) {
+                        handler.removeCallbacks(scanCycleRunnable)
+                        handler.postDelayed({
+                            if (_connectedDevice.value == null && _connectionState.value == ConnectionState.DISCONNECTED) {
+                                startScan(activeFilters, persistent = true)
+                            }
+                        }, 1000L)
+                    }
                 }
             }
         )
@@ -307,6 +371,9 @@ class BleSerialViewModel(application: Application) : AndroidViewModel(applicatio
 
     override fun onCleared() {
         super.onCleared()
+        try {
+            getApplication<Application>().unregisterReceiver(bluetoothStateReceiver)
+        } catch (_: Exception) {}
         disconnect()
     }
 

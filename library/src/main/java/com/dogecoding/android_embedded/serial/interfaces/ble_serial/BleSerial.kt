@@ -44,19 +44,7 @@ class BleSerial<T : AbstractBleSerialManager>(
 
     override fun connect(context: Context, serialListener: SerialListener) {
         listeners.add(serialListener)
-        
-        // Ensure the new listener gets an immediate 'connected' callback if we are already ready
-        if (isConnected()) {
-            serialListener.onConnected()
-        }
 
-        if (isConnected() || isConnecting()) {
-            Log.d(TAG, "Connect ignored: already connected or connecting")
-            // Ensure state is synced even if connection is already established
-            onStateChanged?.invoke(isConnected(), isConnecting())
-            return
-        }
-        
         manager.dataReceivedCallback = { data ->
             synchronized(listeners) {
                 listeners.forEach { it.onNewData(data.toUByteArray()) }
@@ -66,21 +54,31 @@ class BleSerial<T : AbstractBleSerialManager>(
             onRssiChanged?.invoke(rssi)
         }
 
+        // Ensure the new listener gets an immediate 'connected' callback if we are already ready
+        if (isConnected()) {
+            serialListener.onConnected()
+        }
+
+        if (isConnected() || isConnecting()) {
+            Log.d(TAG, "Connect ignored: already connected or connecting")
+            onStateChanged?.invoke(isConnected(), isConnecting())
+            return
+        }
+
         connectionScope?.cancel()
         connectionScope = CoroutineScope(Dispatchers.Main + Job())
-        
+
         Log.d(TAG, "Connecting to ${device.address}")
         manager.connect(device)
             .retry(3, 500)
+            .useAutoConnect(false)
             .enqueue()
 
-        // Notify immediate state change (will likely be 'Connecting')
         onStateChanged?.invoke(isConnected(), isConnecting())
 
-        // Monitor state
         manager.stateAsFlow().onEach { state ->
             onStateChanged?.invoke(isConnected(), isConnecting())
-            
+
             when (state) {
                 is ConnectionState.Ready -> {
                     Log.d(TAG, "BLE Connected and Ready")
@@ -113,8 +111,7 @@ class BleSerial<T : AbstractBleSerialManager>(
         }
         connectionScope?.cancel()
         onStateChanged?.invoke(false, false)
-        
-        // We notify and clear listeners on explicit disconnect
+
         synchronized(listeners) {
             listeners.forEach { it.onDisconnected() }
             listeners.clear()
