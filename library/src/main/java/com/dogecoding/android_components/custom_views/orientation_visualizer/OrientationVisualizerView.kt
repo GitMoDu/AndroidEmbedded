@@ -107,6 +107,90 @@ open class OrientationVisualizerView(context: Context, attrs: AttributeSet? = nu
         renderer.setPendingModel(resId, if (mtlResId != 0) mtlResId else null)
     }
 
+    /**
+     * Loads a propeller OBJ model from a raw resource.
+     * Automatically looks for a matching _mtl raw resource if present.
+     */
+    fun setPropellerResource(resId: Int) {
+        val entryName = try { context.resources.getResourceEntryName(resId) } catch (_: Exception) { null }
+        val mtlResId = if (entryName != null) {
+            context.resources.getIdentifier("${entryName}_mtl", "raw", context.packageName)
+        } else 0
+
+        renderer.setPendingPropeller(resId, if (mtlResId != 0) mtlResId else null)
+    }
+
+    /**
+     * Loads a dedicated pusher/thruster propeller OBJ model from a raw resource.
+     * If not set, falls back to the main propeller model rendered in carbon black.
+     */
+    fun setPusherPropellerResource(resId: Int) {
+        val entryName = try { context.resources.getResourceEntryName(resId) } catch (_: Exception) { null }
+        val mtlResId = if (entryName != null) {
+            context.resources.getIdentifier("${entryName}_mtl", "raw", context.packageName)
+        } else 0
+
+        renderer.setPendingPusherPropeller(resId, if (mtlResId != 0) mtlResId else null)
+    }
+
+    /**
+     * Updates the individual motor propeller rotation angles in degrees.
+     */
+    open fun updateMotorAngles(fl: Float, fr: Float, rl: Float, rr: Float, fwd: Float) {
+        renderer.setMotorAngles(fl, fr, rl, rr, fwd)
+    }
+
+    /**
+     * Updates the ground floor grid and contact shadow parameters.
+     * @param gridOffsetX Scrolling offset X (integrated world position)
+     * @param gridOffsetZ Scrolling offset Z (integrated world position)
+     * @param droneX Horizontal world position of the drone
+     * @param droneZ Longitudinal world position of the drone
+     * @param hoverAltitude Hover altitude in 3D units above the floor
+     */
+    open fun updateGroundGrid(
+        gridOffsetX: Float,
+        gridOffsetZ: Float,
+        droneX: Float = 0f,
+        droneZ: Float = 0f,
+        hoverAltitude: Float = 0f
+    ) {
+        renderer.setGroundGrid(gridOffsetX, gridOffsetZ, droneX, droneZ, hoverAltitude)
+    }
+
+    /**
+     * Enables or disables the ground grid plane.
+     */
+    fun setGroundGridEnabled(enabled: Boolean) {
+        renderer.setGroundGridEnabled(enabled)
+    }
+
+    companion object {
+        val MOTOR_POSITIONS = floatArrayOf(
+             0.39286f, -0.25000f,  0.95238f, // FL: Left (+X in visualizer view), Front (+Z)
+            -0.39286f, -0.25000f,  0.95238f, // FR: Right (-X in visualizer view), Front (+Z)
+             0.46429f, -0.25000f, -1.02381f, // RL: Left (+X in visualizer view), Rear (-Z)
+            -0.46429f, -0.25000f, -1.02381f, // RR: Right (-X in visualizer view), Rear (-Z)
+             0.00000f,  0.09524f, -0.83333f  // FWD: Centerline, Rear (-Z), elevated
+        )
+        fun loadShader(type: Int, code: String): Int {
+            return GLES30.glCreateShader(type).also { shader ->
+                if (shader == 0) return@also
+                GLES30.glShaderSource(shader, code)
+                GLES30.glCompileShader(shader)
+                val compiled = IntArray(1)
+                GLES30.glGetShaderiv(shader, GLES30.GL_COMPILE_STATUS, compiled, 0)
+                if (compiled[0] == 0) {
+                    Log.e(
+                        "OrientationVisualizer",
+                        "Shader Error: ${GLES30.glGetShaderInfoLog(shader)}"
+                    )
+                    GLES30.glDeleteShader(shader)
+                }
+            }
+        }
+    }
+
     protected inner class ModelRenderer : Renderer {
         private var pitch = 0f
         private var roll = 0f
@@ -131,16 +215,65 @@ open class OrientationVisualizerView(context: Context, attrs: AttributeSet? = nu
         private var model: GLESModel? = null
         private var pendingResId: Int? = null
         private var pendingMtlResId: Int? = null
+        private var propellerModel: GLESModel? = null
+        private var pendingPropResId: Int? = null
+        private var pendingPropMtlResId: Int? = null
+        private var pusherPropellerModel: GLESModel? = null
+        private var pendingPusherPropResId: Int? = null
+        private var pendingPusherPropMtlResId: Int? = null
+        private val propAngles = FloatArray(5)
+
+        private var groundGridEnabled = true
+        private var groundGrid: GLESGroundGrid? = null
+        private var gridOffsetX = 0f
+        private var gridOffsetZ = 0f
+        private var droneX = 0f
+        private var droneZ = 0f
+        private var hoverAltitude = 0f
 
         private val vPMatrix = FloatArray(16)
         private val projectionMatrix = FloatArray(16)
         private val viewMatrix = FloatArray(16)
+
+        fun setGroundGrid(gox: Float, goz: Float, dx: Float, dz: Float, hAlt: Float) {
+            gridOffsetX = gox
+            gridOffsetZ = goz
+            droneX = dx
+            droneZ = dz
+            hoverAltitude = hAlt
+        }
+
+        fun setGroundGridEnabled(enabled: Boolean) {
+            groundGridEnabled = enabled
+        }
 
         fun setPendingModel(resId: Int, mtlResId: Int? = null) {
             synchronized(this) {
                 pendingResId = resId
                 pendingMtlResId = mtlResId
             }
+        }
+
+        fun setPendingPropeller(resId: Int, mtlResId: Int? = null) {
+            synchronized(this) {
+                pendingPropResId = resId
+                pendingPropMtlResId = mtlResId
+            }
+        }
+
+        fun setPendingPusherPropeller(resId: Int, mtlResId: Int? = null) {
+            synchronized(this) {
+                pendingPusherPropResId = resId
+                pendingPusherPropMtlResId = mtlResId
+            }
+        }
+
+        fun setMotorAngles(fl: Float, fr: Float, rl: Float, rr: Float, fwd: Float) {
+            propAngles[0] = fl
+            propAngles[1] = fr
+            propAngles[2] = rl
+            propAngles[3] = rr
+            propAngles[4] = fwd
         }
 
         fun setRotation(p: Float, r: Float, y: Float) {
@@ -183,22 +316,33 @@ open class OrientationVisualizerView(context: Context, attrs: AttributeSet? = nu
             GLES30.glEnable(GLES30.GL_DEPTH_TEST)
             GLES30.glEnable(GLES30.GL_BLEND)
             GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+            groundGrid = GLESGroundGrid()
         }
 
+        private inner class PendingLoad(
+            val res: Int?, val mtl: Int?,
+            val prop: Int?, val propMtl: Int?,
+            val pusher: Int?, val pusherMtl: Int?
+        )
+
         override fun onDrawFrame(unused: GL10) {
-            val (resToLoad, mtlToLoad) = synchronized(this) {
-                val res = pendingResId
-                val mtl = pendingMtlResId
-                pendingResId = null
-                pendingMtlResId = null
-                Pair(res, mtl)
+            val pending = synchronized(this) {
+                val p = PendingLoad(
+                    pendingResId, pendingMtlResId,
+                    pendingPropResId, pendingPropMtlResId,
+                    pendingPusherPropResId, pendingPusherPropMtlResId
+                )
+                pendingResId = null; pendingMtlResId = null
+                pendingPropResId = null; pendingPropMtlResId = null
+                pendingPusherPropResId = null; pendingPusherPropMtlResId = null
+                p
             }
 
-            if (resToLoad != null) {
+            if (pending.res != null) {
                 try {
-                    val objStream = context.resources.openRawResource(resToLoad)
-                    val mtlStream = if (mtlToLoad != null && mtlToLoad != 0) {
-                        context.resources.openRawResource(mtlToLoad)
+                    val objStream = context.resources.openRawResource(pending.res)
+                    val mtlStream = if (pending.mtl != null && pending.mtl != 0) {
+                        context.resources.openRawResource(pending.mtl)
                     } else null
 
                     model = GLESModel(objStream, mtlStream)
@@ -207,8 +351,40 @@ open class OrientationVisualizerView(context: Context, attrs: AttributeSet? = nu
                 }
             }
 
-            if (model == null) {
-                model = GLESModel()
+            if (pending.prop != null) {
+                try {
+                    val propObjStream = context.resources.openRawResource(pending.prop)
+                    val propMtlStream = if (pending.propMtl != null && pending.propMtl != 0) {
+                        context.resources.openRawResource(pending.propMtl)
+                    } else null
+
+                    propellerModel = GLESModel(
+                        propObjStream,
+                        propMtlStream,
+                        isCentered = true,
+                        customScale = model?.scaleFactor
+                    )
+                } catch (e: Exception) {
+                    Log.e("OrientationVisualizer", "Failed to load propeller: ${e.message}")
+                }
+            }
+
+            if (pending.pusher != null) {
+                try {
+                    val pusherStream = context.resources.openRawResource(pending.pusher)
+                    val pusherMtl = if (pending.pusherMtl != null && pending.pusherMtl != 0) {
+                        context.resources.openRawResource(pending.pusherMtl)
+                    } else null
+
+                    pusherPropellerModel = GLESModel(
+                        pusherStream,
+                        pusherMtl,
+                        isCentered = true,
+                        customScale = model?.scaleFactor
+                    )
+                } catch (e: Exception) {
+                    Log.e("OrientationVisualizer", "Failed to load pusher propeller: ${e.message}")
+                }
             }
 
             GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
@@ -229,6 +405,25 @@ open class OrientationVisualizerView(context: Context, attrs: AttributeSet? = nu
             )
             Matrix.multiplyMM(vPMatrix, 0, projectionMatrix, 0, viewMatrix, 0)
 
+            // Draw Ground Grid if enabled (depth write disabled so translucent grid blends seamlessly)
+            if (groundGridEnabled) {
+                val floorY = (model?.minYNormalized ?: -0.357f) * modelScale
+                GLES30.glDepthMask(false)
+                groundGrid?.draw(
+                    vPMatrix,
+                    floorY,
+                    gridOffsetX,
+                    gridOffsetZ,
+                    droneX,
+                    droneZ,
+                    hoverAltitude,
+                    modelAlpha
+                )
+                GLES30.glDepthMask(true)
+            }
+
+            val currentModel = model ?: return
+
             // Apply Transformations (T * R * S)
             val modelMatrix = FloatArray(16)
             Matrix.setIdentityM(modelMatrix, 0)
@@ -240,7 +435,53 @@ open class OrientationVisualizerView(context: Context, attrs: AttributeSet? = nu
 
             val mvpMatrix = FloatArray(16)
             Matrix.multiplyMM(mvpMatrix, 0, vPMatrix, 0, modelMatrix, 0)
-            model?.draw(mvpMatrix, modelMatrix, modelAlpha, lightDir, lightColor, ambient)
+            currentModel.draw(mvpMatrix, modelMatrix, modelAlpha, lightDir, lightColor, ambient)
+
+            // Draw 4 Quad Lift Propellers (FL, FR, RL, RR)
+            val currentProp = propellerModel
+            val propMatrix = FloatArray(16)
+            val propMvpMatrix = FloatArray(16)
+
+            if (currentProp != null) {
+                for (i in 0 until 4) {
+                    System.arraycopy(modelMatrix, 0, propMatrix, 0, 16)
+                    Matrix.translateM(
+                        propMatrix, 0,
+                        MOTOR_POSITIONS[i * 3],
+                        MOTOR_POSITIONS[i * 3 + 1],
+                        MOTOR_POSITIONS[i * 3 + 2]
+                    )
+                    // Mirror blade pitch geometry for counter-rotating diagonal pair (FR & RL)
+                    if (i == 1 || i == 2) {
+                        Matrix.scaleM(propMatrix, 0, -1f, 1f, 1f)
+                    }
+                    Matrix.rotateM(propMatrix, 0, propAngles[i], 0f, 1f, 0f)
+                    Matrix.multiplyMM(propMvpMatrix, 0, vPMatrix, 0, propMatrix, 0)
+                    currentProp.draw(propMvpMatrix, propMatrix, modelAlpha, lightDir, lightColor, ambient)
+                }
+            }
+
+            // 1 Forward Thruster (Pusher at rear, scaled 0.48x, oriented along Z)
+            val pusherModel = pusherPropellerModel ?: currentProp
+            if (pusherModel != null) {
+                val blackOverride = if (pusherPropellerModel == null) {
+                    floatArrayOf(0.12f, 0.12f, 0.14f, 1.0f) // Matte carbon black for pusher when sharing mesh
+                } else null
+
+                System.arraycopy(modelMatrix, 0, propMatrix, 0, 16)
+                Matrix.translateM(
+                    propMatrix, 0,
+                    MOTOR_POSITIONS[12],
+                    MOTOR_POSITIONS[13],
+                    MOTOR_POSITIONS[14]
+                )
+                val fwdScale = 0.48f
+                Matrix.scaleM(propMatrix, 0, fwdScale, fwdScale, fwdScale)
+                Matrix.rotateM(propMatrix, 0, 90f, 1f, 0f, 0f)
+                Matrix.rotateM(propMatrix, 0, propAngles[4], 0f, 1f, 0f)
+                Matrix.multiplyMM(propMvpMatrix, 0, vPMatrix, 0, propMatrix, 0)
+                pusherModel.draw(propMvpMatrix, propMatrix, modelAlpha, lightDir, lightColor, ambient, blackOverride)
+            }
         }
 
         override fun onSurfaceChanged(unused: GL10, width: Int, height: Int) {
@@ -252,7 +493,16 @@ open class OrientationVisualizerView(context: Context, attrs: AttributeSet? = nu
         }
     }
 
-    protected class GLESModel(objStream: InputStream? = null, mtlStream: InputStream? = null) {
+    protected class GLESModel(
+        objStream: InputStream? = null,
+        mtlStream: InputStream? = null,
+        private val isCentered: Boolean = false,
+        private val customScale: Float? = null
+    ) {
+        var scaleFactor: Float = 1.0f
+            private set
+        var minYNormalized: Float = -0.357f
+            private set
         companion object {
             private const val VERTEX_SHADER =
                 "#version 300 es\n" +
@@ -276,14 +526,16 @@ open class OrientationVisualizerView(context: Context, attrs: AttributeSet? = nu
                         "uniform vec3 uLightDir;\n" +
                         "uniform vec3 uLightColor;\n" +
                         "uniform float uAmbient;\n" +
+                        "uniform vec4 uColorOverride;\n" +
                         "in vec4 vVaryingColor;\n" +
                         "in vec3 vTransformedNormal;\n" +
                         "out vec4 fragColor;\n" +
                         "void main() {\n" +
                         "  vec3 normal = normalize(vTransformedNormal);\n" +
                         "  float diffuse = max(dot(normal, normalize(uLightDir)), 0.0);\n" +
-                        "  vec3 finalColor = vVaryingColor.rgb * (diffuse * uLightColor + uAmbient);\n" +
-                        "  fragColor = vec4(finalColor, vVaryingColor.a * uAlpha);\n" +
+                        "  vec4 baseCol = uColorOverride.a > 0.0 ? uColorOverride : vVaryingColor;\n" +
+                        "  vec3 finalColor = baseCol.rgb * (diffuse * uLightColor + uAmbient);\n" +
+                        "  fragColor = vec4(finalColor, baseCol.a * uAlpha);\n" +
                         "}\n"
         }
 
@@ -459,7 +711,11 @@ open class OrientationVisualizerView(context: Context, attrs: AttributeSet? = nu
             val finalPositions = PrimitiveFloatList(60000)
             val finalColors = PrimitiveFloatList(80000)
 
-            var currentMtlColor = floatArrayOf(0.85f, 0.85f, 0.85f, 1.0f)
+            var currentMtlColor = if (isCentered) {
+                floatArrayOf(0.05f, 1.00f, 0.35f, 1.0f) // Vibrant Neon Green for propellers
+            } else {
+                floatArrayOf(0.96f, 0.96f, 0.96f, 1.0f) // Clean Full White for hull body
+            }
 
             try {
                 objStream.bufferedReader().use { reader ->
@@ -583,18 +839,20 @@ open class OrientationVisualizerView(context: Context, attrs: AttributeSet? = nu
                 if (z < minZ) minZ = z; if (z > maxZ) maxZ = z
             }
 
-            val centerX = (minX + maxX) / 2f
-            val centerY = (minY + maxY) / 2f
-            val centerZ = (minZ + maxZ) / 2f
+            val centerX = if (isCentered) 0f else (minX + maxX) / 2f
+            val centerY = if (isCentered) 0f else (minY + maxY) / 2f
+            val centerZ = if (isCentered) 0f else (minZ + maxZ) / 2f
             val maxDim = maxOf(maxX - minX, maxOf(maxY - minY, maxZ - minZ))
-            val scaleFactor = if (maxDim != 0f) 3.0f / maxDim else 1.0f
+            val computedScale = customScale ?: if (maxDim != 0f) 3.0f / maxDim else 1.0f
+            scaleFactor = computedScale
+            minYNormalized = (minY - centerY) * computedScale
 
             val vertexCount = finalPositions.size / 3
             val normalized = FloatArray(finalPositions.size)
             for (i in 0 until finalPositions.size step 3) {
-                normalized[i] = (finalPositions.data[i] - centerX) * scaleFactor
-                normalized[i + 1] = (finalPositions.data[i + 1] - centerY) * scaleFactor
-                normalized[i + 2] = (finalPositions.data[i + 2] - centerZ) * scaleFactor
+                normalized[i] = (finalPositions.data[i] - centerX) * computedScale
+                normalized[i + 1] = (finalPositions.data[i + 1] - centerY) * computedScale
+                normalized[i + 2] = (finalPositions.data[i + 2] - centerZ) * computedScale
             }
 
             val indices = IntArray(vertexCount) { it }
@@ -666,7 +924,8 @@ open class OrientationVisualizerView(context: Context, attrs: AttributeSet? = nu
             alpha: Float,
             lightDir: FloatArray,
             lightColor: FloatArray,
-            ambient: Float
+            ambient: Float,
+            colorOverride: FloatArray? = null
         ) {
             if (program == 0 || drawCount == 0 || vaoId == 0) return
             GLES30.glUseProgram(program)
@@ -689,26 +948,175 @@ open class OrientationVisualizerView(context: Context, attrs: AttributeSet? = nu
             val ambientHandle = GLES30.glGetUniformLocation(program, "uAmbient")
             GLES30.glUniform1f(ambientHandle, ambient)
 
+            val colorOverrideHandle = GLES30.glGetUniformLocation(program, "uColorOverride")
+            if (colorOverride != null && colorOverride.size >= 4) {
+                GLES30.glUniform4fv(colorOverrideHandle, 1, colorOverride, 0)
+            } else {
+                GLES30.glUniform4f(colorOverrideHandle, 0f, 0f, 0f, 0f)
+            }
+
             GLES30.glBindVertexArray(vaoId)
             GLES30.glDrawElements(GLES30.GL_TRIANGLES, drawCount, GLES30.GL_UNSIGNED_INT, 0)
             GLES30.glBindVertexArray(0)
         }
+    }
 
-        private fun loadShader(type: Int, code: String): Int {
-            return GLES30.glCreateShader(type).also { shader ->
-                if (shader == 0) return@also
-                GLES30.glShaderSource(shader, code)
-                GLES30.glCompileShader(shader)
-                val compiled = IntArray(1)
-                GLES30.glGetShaderiv(shader, GLES30.GL_COMPILE_STATUS, compiled, 0)
-                if (compiled[0] == 0) {
-                    Log.e(
-                        "OrientationVisualizer",
-                        "Shader Error: ${GLES30.glGetShaderInfoLog(shader)}"
-                    )
-                    GLES30.glDeleteShader(shader)
+    protected class GLESGroundGrid {
+        companion object {
+            private const val GRID_PLANE_SIZE = 40f
+
+            private const val VERTEX_SHADER =
+                "#version 300 es\n" +
+                        "uniform mat4 uVPMatrix;\n" +
+                        "uniform mat4 uModelMatrix;\n" +
+                        "in vec3 vPosition;\n" +
+                        "out vec3 vWorldPos;\n" +
+                        "void main() {\n" +
+                        "  vec4 worldPos = uModelMatrix * vec4(vPosition, 1.0);\n" +
+                        "  vWorldPos = worldPos.xyz;\n" +
+                        "  gl_Position = uVPMatrix * worldPos;\n" +
+                        "}\n"
+
+            private const val FRAGMENT_SHADER =
+                "#version 300 es\n" +
+                        "precision highp float;\n" +
+                        "uniform vec2 uGridOffset;\n" +
+                        "uniform vec2 uDronePos;\n" +
+                        "uniform float uHoverAltitude;\n" +
+                        "uniform float uGlobalAlpha;\n" +
+                        "in vec3 vWorldPos;\n" +
+                        "out vec4 fragColor;\n" +
+                        "float grid(vec2 pos, float cellSize, float lineWidth) {\n" +
+                        "  vec2 coord = pos / cellSize;\n" +
+                        "  vec2 gridLine = abs(fract(coord - 0.5) - 0.5) / fwidth(coord);\n" +
+                        "  float line = min(gridLine.x, gridLine.y);\n" +
+                        "  return 1.0 - min(line / lineWidth, 1.0);\n" +
+                        "}\n" +
+                        "void main() {\n" +
+                        "  float distFromDrone = length(vWorldPos.xz - uDronePos);\n" +
+                        "  float maxDist = 28.0;\n" +
+                        "  float fade = clamp(1.0 - (distFromDrone / maxDist), 0.0, 1.0);\n" +
+                        "  fade = smoothstep(0.0, 1.0, fade);\n" +
+                        "  if (fade <= 0.005) discard;\n" +
+                        "  vec2 floorPos = vWorldPos.xz + uGridOffset;\n" +
+                        "  float minor = grid(floorPos, 1.0, 1.8);\n" +
+                        "  float major = grid(floorPos, 5.0, 2.6);\n" +
+                        "  vec3 minorColor = vec3(0.12, 0.42, 0.60);\n" +
+                        "  vec3 majorColor = vec3(0.15, 0.88, 1.0);\n" +
+                        "  vec3 color = mix(minorColor, majorColor, major);\n" +
+                        "  float gridAlpha = max(minor * 0.65, major * 0.92);\n" +
+                        "  float distToOrigin = length(floorPos);\n" +
+                        "  float ring = 1.0 - smoothstep(0.0, 0.12, abs(distToOrigin - 1.8));\n" +
+                        "  float isCross = (abs(floorPos.x) < 0.9 && abs(floorPos.y) < 0.08) || " +
+                        "(abs(floorPos.y) < 0.9 && abs(floorPos.x) < 0.08) ? 1.0 : 0.0;\n" +
+                        "  float launchPad = max(ring, isCross * 0.8);\n" +
+                        "  if (launchPad > 0.0) {\n" +
+                        "    color = mix(color, vec3(0.25, 0.95, 1.0), launchPad);\n" +
+                        "    gridAlpha = max(gridAlpha, launchPad * 0.95);\n" +
+                        "  }\n" +
+                        "  float shadowRadius = 1.2 + uHoverAltitude * 0.8;\n" +
+                        "  float shadowShape = 1.0 - smoothstep(0.0, shadowRadius, distFromDrone);\n" +
+                        "  float shadowAlpha = shadowShape * clamp(0.60 - uHoverAltitude * 0.18, 0.0, 0.60);\n" +
+                        "  color = color * (1.0 - shadowAlpha * 0.75);\n" +
+                        "  float finalAlpha = (gridAlpha * (1.0 - shadowAlpha) + shadowAlpha * 0.7) * fade * uGlobalAlpha;\n" +
+                        "  fragColor = vec4(color, finalAlpha);\n" +
+                        "}\n"
+        }
+
+        private var program = 0
+        private var vaoId = 0
+        private var vertexBuffer: FloatBuffer? = null
+        private val modelMatrix = FloatArray(16)
+
+        init {
+            val s = GRID_PLANE_SIZE
+            val vertices = floatArrayOf(
+                -s, 0f, -s,
+                 s, 0f, -s,
+                 s, 0f,  s,
+                -s, 0f, -s,
+                 s, 0f,  s,
+                -s, 0f,  s
+            )
+
+            vertexBuffer = ByteBuffer.allocateDirect(vertices.size * 4).run {
+                order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
+                    put(vertices)
+                    position(0)
                 }
             }
+
+            val vertexShader = loadShader(GLES30.GL_VERTEX_SHADER, VERTEX_SHADER)
+            val fragmentShader = loadShader(GLES30.GL_FRAGMENT_SHADER, FRAGMENT_SHADER)
+
+            if (vertexShader != 0 && fragmentShader != 0) {
+                program = GLES30.glCreateProgram().also {
+                    GLES30.glAttachShader(it, vertexShader)
+                    GLES30.glAttachShader(it, fragmentShader)
+                    GLES30.glLinkProgram(it)
+                }
+
+                val vao = IntArray(1)
+                GLES30.glGenVertexArrays(1, vao, 0)
+                vaoId = vao[0]
+                GLES30.glBindVertexArray(vaoId)
+
+                val vbo = IntArray(1)
+                GLES30.glGenBuffers(1, vbo, 0)
+                GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo[0])
+                GLES30.glBufferData(
+                    GLES30.GL_ARRAY_BUFFER,
+                    vertices.size * 4,
+                    vertexBuffer,
+                    GLES30.GL_STATIC_DRAW
+                )
+
+                val posHandle = GLES30.glGetAttribLocation(program, "vPosition")
+                GLES30.glEnableVertexAttribArray(posHandle)
+                GLES30.glVertexAttribPointer(posHandle, 3, GLES30.GL_FLOAT, false, 0, 0)
+
+                GLES30.glBindVertexArray(0)
+            }
+        }
+
+        fun draw(
+            vpMatrix: FloatArray,
+            floorY: Float,
+            gridOffsetX: Float,
+            gridOffsetZ: Float,
+            droneX: Float,
+            droneZ: Float,
+            hoverAltitude: Float,
+            globalAlpha: Float
+        ) {
+            if (program == 0 || vaoId == 0) return
+
+            GLES30.glUseProgram(program)
+
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.translateM(modelMatrix, 0, 0f, floorY, 0f)
+
+            val vpHandle = GLES30.glGetUniformLocation(program, "uVPMatrix")
+            GLES30.glUniformMatrix4fv(vpHandle, 1, false, vpMatrix, 0)
+
+            val modelHandle = GLES30.glGetUniformLocation(program, "uModelMatrix")
+            GLES30.glUniformMatrix4fv(modelHandle, 1, false, modelMatrix, 0)
+
+            val offsetHandle = GLES30.glGetUniformLocation(program, "uGridOffset")
+            GLES30.glUniform2f(offsetHandle, gridOffsetX, gridOffsetZ)
+
+            val dronePosHandle = GLES30.glGetUniformLocation(program, "uDronePos")
+            GLES30.glUniform2f(dronePosHandle, droneX, droneZ)
+
+            val hoverAltHandle = GLES30.glGetUniformLocation(program, "uHoverAltitude")
+            GLES30.glUniform1f(hoverAltHandle, hoverAltitude)
+
+            val alphaHandle = GLES30.glGetUniformLocation(program, "uGlobalAlpha")
+            GLES30.glUniform1f(alphaHandle, globalAlpha)
+
+            GLES30.glBindVertexArray(vaoId)
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 6)
+            GLES30.glBindVertexArray(0)
         }
     }
 }
