@@ -116,6 +116,64 @@ class OneDriveStorageProvider(private val graphClient: GraphServiceClient) : Clo
             }
         }
     }
+
+    override suspend fun getStorageUsage(folderPath: String?): CloudStorageUsage = withContext(Dispatchers.IO) {
+        val driveId = getDriveId()
+        var folderBytes = 0L
+        var fileCount = 0
+
+        val normalized = folderPath?.let { normalizePath(it) } ?: ""
+        try {
+            val folderItem = if (normalized.isEmpty() || normalized == "root") {
+                graphClient.drives().byDriveId(driveId).items().byDriveItemId("root").get()
+            } else {
+                graphClient.drives().byDriveId(driveId).items().byDriveItemId("root:/$normalized:").get()
+            }
+
+            if (folderItem != null) {
+                folderBytes = folderItem.size ?: 0L
+                fileCount = folderItem.folder?.childCount ?: 0
+                // OneDrive folder.size is asynchronously aggregated on the server and is often 0 immediately after uploads
+                if (folderBytes == 0L && fileCount > 0) {
+                    try {
+                        val files = listFiles(normalized)
+                        folderBytes = files.filter { !it.isFolder }.sumOf { it.size ?: 0L }
+                    } catch (ex: Exception) {
+                        Log.w("OneDriveStorageProvider", "Error calculating file sizes fallback: ${ex.message}")
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.w("OneDriveStorageProvider", "Error getting folder size directly: ${e.message}")
+            try {
+                val files = listFiles(normalized)
+                folderBytes = files.filter { !it.isFolder }.sumOf { it.size ?: 0L }
+                fileCount = files.count { !it.isFolder }
+            } catch (ex: Exception) {
+                Log.w("OneDriveStorageProvider", "Fallback listFiles failed: ${ex.message}")
+            }
+        }
+
+        var accountUsed: Long? = null
+        var accountLimit: Long? = null
+        try {
+            val drive = graphClient.drives().byDriveId(driveId).get()
+            val quota = drive?.quota
+            if (quota != null) {
+                accountUsed = quota.used
+                accountLimit = quota.total
+            }
+        } catch (e: Exception) {
+            Log.w("OneDriveStorageProvider", "Error fetching drive quota: ${e.message}")
+        }
+
+        CloudStorageUsage(
+            usedBytes = folderBytes,
+            fileCount = fileCount,
+            totalAccountUsedBytes = accountUsed,
+            totalAccountLimitBytes = accountLimit
+        )
+    }
 }
 
 class OneDriveAccessTokenProvider(

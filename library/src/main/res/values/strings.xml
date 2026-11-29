@@ -16,4 +16,8 @@
 
     <string name="onedrive_sign_in">Sign in with OneDrive</string>
     <string name="google_sign_in">Sign in with Google</string>
+
+    <string name="bluetooth_disabled_warning">Bluetooth is turned off</string>
+    <string name="bluetooth_enable_action">ENABLE</string>
+    <string name="quick_status_ble_bluetooth_off">BLUETOOTH OFF</string>
 </resources>

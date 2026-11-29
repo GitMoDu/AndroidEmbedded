@@ -1,5 +1,6 @@
 package com.dogecoding.android_components.cloud.storage
 
+import android.util.Log
 import com.google.api.client.http.InputStreamContent
 import com.google.api.services.drive.Drive
 import com.google.api.services.drive.model.File
@@ -15,7 +16,7 @@ class GDriveStorageProvider(private val driveService: Drive) : CloudStorageProvi
         
         val result = driveService.files().list()
             .setQ("'$folderId' in parents and trashed = false")
-            .setFields("files(id, name, mimeType, size, modifiedTime, trashed)")
+            .setFields("files(id, name, mimeType, size, quotaBytesUsed, modifiedTime, trashed)")
             .execute()
 
         result.files.map { file ->
@@ -24,7 +25,7 @@ class GDriveStorageProvider(private val driveService: Drive) : CloudStorageProvi
                 id = file.id,
                 isFolder = file.mimeType == "application/vnd.google-apps.folder",
                 mimeType = file.mimeType,
-                size = file.getSize(),
+                size = file.getSize() ?: file.getQuotaBytesUsed(),
                 modifiedTime = file.modifiedTime?.value
             )
         }
@@ -46,6 +47,12 @@ class GDriveStorageProvider(private val driveService: Drive) : CloudStorageProvi
 
         val existingFileId = resolveFileId(filePath)
         val contentStream = InputStreamContent(mimeType, inputStream)
+        try {
+            val available = inputStream.available().toLong()
+            if (available > 0) {
+                contentStream.length = available
+            }
+        } catch (e: Exception) {}
 
         if (existingFileId != null) {
             // Update existing file
@@ -70,6 +77,73 @@ class GDriveStorageProvider(private val driveService: Drive) : CloudStorageProvi
     override suspend fun createFolder(folderPath: String) = withContext(Dispatchers.IO) {
         resolveFolderId(folderPath, createIfMissing = true)
         Unit
+    }
+
+    override suspend fun getStorageUsage(folderPath: String?): CloudStorageUsage = withContext(Dispatchers.IO) {
+        val targetPath = folderPath ?: ""
+        val folderId = if (targetPath.isEmpty() || targetPath == "/" || targetPath == "root") {
+            "root"
+        } else {
+            resolveFolderId(targetPath)
+        }
+
+        val (folderBytes, fileCount) = if (folderId != null) {
+            calculateFolderUsage(folderId)
+        } else {
+            Pair(0L, 0)
+        }
+
+        var accountUsed: Long? = null
+        var accountLimit: Long? = null
+        try {
+            val about = driveService.about().get().setFields("storageQuota").execute()
+            about.storageQuota?.let { quota ->
+                accountUsed = quota.usage
+                accountLimit = quota.limit
+            }
+        } catch (e: Exception) {
+            Log.w("GDriveStorageProvider", "Error fetching storage quota: ${e.message}")
+        }
+
+        CloudStorageUsage(
+            usedBytes = folderBytes,
+            fileCount = fileCount,
+            totalAccountUsedBytes = accountUsed,
+            totalAccountLimitBytes = accountLimit
+        )
+    }
+
+    private fun calculateFolderUsage(folderId: String): Pair<Long, Int> {
+        var totalBytes = 0L
+        var count = 0
+        var pageToken: String? = null
+        try {
+            do {
+                val request = driveService.files().list()
+                    .setQ("'$folderId' in parents and trashed = false")
+                    .setFields("nextPageToken, files(id, size, quotaBytesUsed, mimeType)")
+                    .setPageSize(1000)
+                if (pageToken != null) {
+                    request.pageToken = pageToken
+                }
+                val result = request.execute()
+                result.files?.forEach { file ->
+                    if (file.mimeType == "application/vnd.google-apps.folder") {
+                        val subResult = calculateFolderUsage(file.id)
+                        totalBytes += subResult.first
+                        count += subResult.second
+                    } else {
+                        val fileSize = file.getSize() ?: file.getQuotaBytesUsed() ?: 0L
+                        totalBytes += fileSize
+                        count++
+                    }
+                }
+                pageToken = result.nextPageToken
+            } while (pageToken != null)
+        } catch (e: Exception) {
+            Log.w("GDriveStorageProvider", "Error calculating folder usage for $folderId: ${e.message}")
+        }
+        return Pair(totalBytes, count)
     }
 
     private fun resolveFolderId(path: String, createIfMissing: Boolean = false): String? {

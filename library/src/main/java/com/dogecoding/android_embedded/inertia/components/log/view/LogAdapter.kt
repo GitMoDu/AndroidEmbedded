@@ -13,6 +13,10 @@ import com.dogecoding.android_embedded.databinding.ItemLogEntryBinding
 import com.dogecoding.android_embedded.databinding.ItemLogSessionBinding
 import com.dogecoding.android_embedded.inertia.components.log.format.LogFormatter
 import com.dogecoding.android_embedded.inertia.components.log.model.LogType
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 class LogAdapter(private var textSizePx: Float? = null, private var typeface: Typeface? = null) : ListAdapter<LogListItem, RecyclerView.ViewHolder>(LogDiffCallback()) {
 
@@ -29,6 +33,10 @@ class LogAdapter(private var textSizePx: Float? = null, private var typeface: Ty
     companion object {
         private const val TYPE_SESSION = 0
         private const val TYPE_ENTRY = 1
+
+        private val sessionDateFormatter = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).apply {
+            timeZone = TimeZone.getDefault()
+        }
     }
 
     override fun getItemViewType(position: Int): Int {
@@ -63,23 +71,31 @@ class LogAdapter(private var textSizePx: Float? = null, private var typeface: Ty
         holder: RecyclerView.ViewHolder, position: Int, payloads: List<Any>
     ) {
         val item = getItem(position)
-        if (payloads.isEmpty()) {
-            when {
-                holder is SessionViewHolder && item is LogListItem.SessionHeader -> holder.bind(item)
-                holder is LogViewHolder && item is LogListItem.Entry -> holder.bind(item)
-            }
-        } else {
-            // Handle partial updates if needed
-            if (holder is LogViewHolder && item is LogListItem.Entry) {
-                holder.bind(item)
-            }
+        when {
+            holder is SessionViewHolder && item is LogListItem.SessionHeader -> holder.bind(item, textSizePx, typeface)
+            holder is LogViewHolder && item is LogListItem.Entry -> holder.bind(item)
         }
     }
 
     class SessionViewHolder(private val binding: ItemLogSessionBinding) :
         RecyclerView.ViewHolder(binding.root) {
-        fun bind(header: LogListItem.SessionHeader) {
-            binding.tvSessionId.text = "SESSION: ${header.sessionId}"
+        fun bind(header: LogListItem.SessionHeader, textSizePx: Float?, typeface: Typeface?) {
+            val sb = StringBuilder("◈ SESSION #${header.sessionId}")
+            if (header.timestampUtc != null && header.timestampUtc > 0) {
+                val dateStr = sessionDateFormatter.format(Date(header.timestampUtc))
+                sb.append("  •  ").append(dateStr)
+            }
+            if (header.logCount > 0) {
+                sb.append("  (").append(header.logCount).append(if (header.logCount == 1) " log)" else " logs)")
+            }
+            binding.tvSessionId.text = sb.toString()
+
+            textSizePx?.let {
+                binding.tvSessionId.setTextSize(TypedValue.COMPLEX_UNIT_PX, it * 0.95f)
+            }
+            typeface?.let {
+                binding.tvSessionId.typeface = it
+            }
         }
     }
 

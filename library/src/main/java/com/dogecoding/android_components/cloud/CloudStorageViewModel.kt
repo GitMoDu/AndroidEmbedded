@@ -7,15 +7,21 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.dogecoding.android_components.cloud.preferences.CloudPreferences
+import com.dogecoding.android_components.cloud.storage.CloudFolderUsage
 import com.dogecoding.android_components.cloud.storage.CloudStorageProvider
+import com.dogecoding.android_components.cloud.storage.CloudStorageUsage
 import com.microsoft.identity.client.ISingleAccountPublicClientApplication
 import com.microsoft.identity.client.exception.MsalException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -48,11 +54,41 @@ abstract class CloudStorageViewModel(application: Application) : AndroidViewMode
     private val _isLoggingIn = MutableStateFlow(false)
     val isLoggingIn: StateFlow<Boolean> = _isLoggingIn.asStateFlow()
 
+    private val _storageUsage = MutableStateFlow<CloudStorageUsage?>(null)
+    val storageUsage: StateFlow<CloudStorageUsage?> = _storageUsage.asStateFlow()
+
+    private val _isLoadingStorage = MutableStateFlow(false)
+    val isLoadingStorage: StateFlow<Boolean> = _isLoadingStorage.asStateFlow()
+
     abstract fun getRootName(): String
-    abstract fun getSubPath(): String
+    open fun getSubPath(): String = "Log"
+    open fun getSubPaths(): List<String> = listOf("Log", "Replays")
 
     init {
+        // Migration: If previous path was saved with trailing /Log, normalize to root
+        val savedPath = cloudPreferences.getCloudPath()
+        if (savedPath != null && (savedPath.endsWith("/Log") || savedPath.endsWith("/Logs"))) {
+            val root = savedPath.substringBeforeLast("/")
+            cloudPreferences.saveCloudPath(root)
+            _cloudPath.value = root
+        }
+
         tryAutoLogin()
+        viewModelScope.launch {
+            combine(activeProvider, cloudPath) { provider, path ->
+                if (provider != null && !path.isNullOrEmpty()) {
+                    Pair(provider, path)
+                } else {
+                    null
+                }
+            }.collectLatest { pair ->
+                if (pair != null) {
+                    refreshStorageUsage()
+                } else {
+                    _storageUsage.value = null
+                }
+            }
+        }
     }
 
     private fun tryAutoLogin() {
@@ -173,9 +209,32 @@ abstract class CloudStorageViewModel(application: Application) : AndroidViewMode
 
     private fun setupDefaultFolder() {
         val root = getRootName()
-        val sub = getSubPath()
-        val fullPath = if (sub.isEmpty()) root else "$root/$sub"
-        setupFolderByName(fullPath)
+        setupFolderStructure(root, getSubPaths())
+    }
+
+    fun setupFolderStructure(rootName: String, subPaths: List<String>) {
+        viewModelScope.launch {
+            setupMutex.withLock {
+                if (cloudProvider.value == CloudPreferences.PROVIDER_NONE) return@withLock
+
+                val provider = withTimeoutOrNull(15000) {
+                    activeProvider.first { it != null }
+                }
+
+                if (provider != null) {
+                    try {
+                        provider.createFolder(rootName)
+                        for (sub in subPaths) {
+                            val subFolder = if (sub.isEmpty()) rootName else "$rootName/$sub"
+                            provider.createFolder(subFolder)
+                        }
+                        updateCloudPath(rootName)
+                    } catch (e: Exception) {
+                        handleCloudError(e, "folder setup ($rootName)")
+                    }
+                }
+            }
+        }
     }
 
     fun setupFolderByName(folderName: String) {
@@ -220,6 +279,78 @@ abstract class CloudStorageViewModel(application: Application) : AndroidViewMode
         _cloudPath.value = path
     }
 
+    open fun refreshStorageUsage() {
+        val currentProvider = activeProvider.value ?: return
+        val root = getRootName()
+        if (cloudProvider.value == CloudPreferences.PROVIDER_NONE) return
+
+        viewModelScope.launch {
+            if (_isLoadingStorage.value) return@launch
+            _isLoadingStorage.value = true
+            try {
+                val subPaths = getSubPaths()
+                val breakdowns = mutableListOf<CloudFolderUsage>()
+                var totalBytes = 0L
+                var totalFiles = 0
+                var accountUsed: Long? = null
+                var accountLimit: Long? = null
+
+                coroutineScope {
+                    val deferredList = subPaths.map { sub ->
+                        async {
+                            val folderPath = if (sub.isEmpty()) root else "$root/$sub"
+                            var usage = try {
+                                currentProvider.getStorageUsage(folderPath)
+                            } catch (e: Exception) {
+                                Log.w("CloudStorageViewModel", "Error fetching usage for $folderPath: ${e.message}")
+                                CloudStorageUsage()
+                            }
+                            // Universal fallback: if files exist but provider size is 0 (e.g. pending async server aggregation)
+                            if (usage.fileCount > 0 && usage.usedBytes == 0L) {
+                                try {
+                                    val files = currentProvider.listFiles(folderPath)
+                                    val actualBytes = files.filter { !it.isFolder }.sumOf { it.size ?: 0L }
+                                    if (actualBytes > 0L) {
+                                        usage = usage.copy(usedBytes = actualBytes, fileCount = files.count { !it.isFolder })
+                                    }
+                                } catch (e: Exception) {
+                                    Log.w("CloudStorageViewModel", "Fallback listFiles failed for $folderPath: ${e.message}")
+                                }
+                            }
+                            val displayName = when {
+                                sub.equals("Log", ignoreCase = true) || sub.equals("Logs", ignoreCase = true) -> "Logs"
+                                sub.equals("Replays", ignoreCase = true) || sub.equals("Recordings", ignoreCase = true) -> "Replays"
+                                else -> sub
+                            }
+                            Pair(displayName, usage)
+                        }
+                    }
+
+                    for (deferred in deferredList) {
+                        val (name, usage) = deferred.await()
+                        breakdowns.add(CloudFolderUsage(name, usage.usedBytes, usage.fileCount))
+                        totalBytes += usage.usedBytes
+                        totalFiles += usage.fileCount
+                        if (usage.totalAccountUsedBytes != null) accountUsed = usage.totalAccountUsedBytes
+                        if (usage.totalAccountLimitBytes != null) accountLimit = usage.totalAccountLimitBytes
+                    }
+                }
+
+                _storageUsage.value = CloudStorageUsage(
+                    usedBytes = totalBytes,
+                    fileCount = totalFiles,
+                    totalAccountUsedBytes = accountUsed,
+                    totalAccountLimitBytes = accountLimit,
+                    folderBreakdown = breakdowns
+                )
+            } catch (e: Exception) {
+                Log.w("CloudStorageViewModel", "Failed to refresh storage usage: ${e.message}")
+            } finally {
+                _isLoadingStorage.value = false
+            }
+        }
+    }
+
     fun logout() {
         CloudManager.logout()
         cloudPreferences.clearCloudSession()
@@ -227,6 +358,8 @@ abstract class CloudStorageViewModel(application: Application) : AndroidViewMode
         _cloudProvider.value = CloudPreferences.PROVIDER_NONE
         _cloudUsername.value = null
         _cloudPath.value = null
+        _storageUsage.value = null
+        _isLoadingStorage.value = false
 
         viewModelScope.launch {
             try {

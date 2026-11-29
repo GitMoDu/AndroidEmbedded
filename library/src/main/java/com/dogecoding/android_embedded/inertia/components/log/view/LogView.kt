@@ -51,17 +51,24 @@ class LogView @JvmOverloads constructor(
 
         // Rebuild the display list to ensure correct order across boots and handle replacements
         val displayItems = mutableListOf<LogListItem>()
-        var lastSessionId: Long? = null
 
         // Sort ascending for UI (Oldest at top, Newest at bottom)
         val sortedLogs = logs.sortedWith(compareBy({ it.bootId }, { it.recordId }))
+        val sessionGroups = sortedLogs.groupBy { it.bootId }
 
-        sortedLogs.forEach { log ->
-            if (log.bootId != lastSessionId) {
-                displayItems.add(LogListItem.SessionHeader(log.bootId))
-                lastSessionId = log.bootId
+        for ((bootId, sessionLogs) in sessionGroups) {
+            val firstLog = sessionLogs.minByOrNull { it.getInferredUtc() } ?: sessionLogs.first()
+            val startUtc = firstLog.getInferredUtc()
+            displayItems.add(
+                LogListItem.SessionHeader(
+                    sessionId = bootId,
+                    timestampUtc = if (startUtc > 0) startUtc else null,
+                    logCount = sessionLogs.size
+                )
+            )
+            sessionLogs.forEach { log ->
+                displayItems.add(LogListItem.Entry(log))
             }
-            displayItems.add(LogListItem.Entry(log))
         }
 
         val wasAtBottom = isAtBottom()

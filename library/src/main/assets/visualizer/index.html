@@ -1,0 +1,1810 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>XGV2 Replay Visualizer</title>
+<style>
+  :root {
+    --bg-main: #0a0e14;
+    --bg-card: #121820;
+    --bg-surface: #1b222d;
+    --border: #2a3441;
+    --accent: #58a6ff;
+    --accent-cyan: #39c5bb;
+    --accent-red: #f85149;
+    --accent-green: #3fb950;
+    --accent-amber: #d29922;
+    --text-main: #c9d1d9;
+    --text-bright: #f0f6fc;
+    --text-muted: #8b949e;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg-main);
+    color: var(--text-main);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    overflow: hidden;
+  }
+  header {
+    background: var(--bg-card);
+    border-bottom: 1px solid var(--border);
+    padding: 8px 16px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    z-index: 10;
+  }
+  header h1 { font-size: 15px; color: var(--text-bright); display: flex; align-items: center; gap: 8px; }
+  .badge {
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 2px 7px;
+    font-size: 11px;
+    font-family: monospace;
+    color: var(--text-bright);
+  }
+  .header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  #drop-zone {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    border: 2px dashed var(--accent);
+    background: var(--bg-card);
+    border-radius: 8px;
+    margin: 40px auto;
+    padding: 60px 40px;
+    max-width: 600px;
+    text-align: center;
+    cursor: pointer;
+    transition: background 0.2s;
+  }
+  #drop-zone.dragover { background: var(--bg-surface); }
+  #drop-zone h2 { font-size: 18px; color: var(--text-bright); margin-bottom: 8px; }
+  #drop-zone p { font-size: 13px; color: var(--text-muted); margin-bottom: 20px; }
+  .drop-actions { display: flex; gap: 10px; }
+  #main-content {
+    display: none;
+    flex: 1;
+    overflow: hidden;
+    position: relative;
+  }
+
+  /* Left Stage: 3D Vehicle & App HUD */
+  .stage-container {
+    flex: 1.25;
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid var(--border);
+    background: #03070d;
+    position: relative;
+    overflow: hidden;
+  }
+  #viewport-3d {
+    width: 100%;
+    height: 100%;
+    display: block;
+    outline: none;
+    cursor: grab;
+  }
+  #viewport-3d:active { cursor: grabbing; }
+
+  /* Overlay HUD Container */
+  .hud-overlay {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 12px;
+  }
+  .hud-top-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+  }
+  .hud-pill {
+    background: rgba(18, 24, 32, 0.85);
+    border: 1px solid rgba(88, 166, 255, 0.3);
+    backdrop-filter: blur(4px);
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: 11px;
+    font-family: monospace;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .hud-center-crosshair {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: 220px;
+    height: 220px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+  }
+  #hud-horizon-canvas {
+    width: 220px;
+    height: 220px;
+  }
+  .cam-preset-bar {
+    position: absolute;
+    top: 50px;
+    right: 12px;
+    display: flex;
+    gap: 4px;
+    align-items: center;
+    background: rgba(18, 24, 32, 0.88);
+    border: 1px solid rgba(88, 166, 255, 0.25);
+    backdrop-filter: blur(6px);
+    border-radius: 6px;
+    padding: 3px 6px;
+    pointer-events: auto;
+    z-index: 10;
+  }
+  .cam-preset-label {
+    font-size: 9px;
+    font-family: monospace;
+    color: var(--accent);
+    font-weight: bold;
+    padding-right: 2px;
+    user-select: none;
+  }
+  .cam-btn {
+    background: rgba(33, 40, 52, 0.7);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    color: var(--text-main);
+    font-size: 10px;
+    font-family: monospace;
+    padding: 3px 7px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    user-select: none;
+  }
+  .cam-btn:hover {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
+  }
+  .cam-btn.active {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
+    font-weight: bold;
+  }
+  .hud-bottom-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+  }
+  .hud-tape {
+    background: rgba(18, 24, 32, 0.85);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 12px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-width: 90px;
+  }
+  .hud-tape-val { font-size: 17px; font-weight: bold; font-family: monospace; color: var(--accent-cyan); }
+  .hud-tape-lbl { font-size: 9px; color: var(--text-muted); text-transform: uppercase; margin-top: 2px; }
+
+  /* Right Stage: Panels for Logs and Telemetry */
+  .data-container {
+    flex: 1.05;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-main);
+    overflow: hidden;
+  }
+  .tabs {
+    display: flex;
+    background: var(--bg-card);
+    border-bottom: 1px solid var(--border);
+  }
+  .tab-btn {
+    background: transparent;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--text-muted);
+    padding: 9px 16px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .tab-btn.active { color: var(--accent); border-bottom-color: var(--accent); background: rgba(88, 166, 255, 0.05); }
+  .tab-content { flex: 1; overflow-y: auto; display: none; padding: 12px; }
+  .tab-content.active { display: block; }
+
+  /* Table & Card styles */
+  .card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 10px;
+    margin-bottom: 10px;
+  }
+  .meta-row { display: flex; justify-content: space-between; margin-bottom: 4px; font-size: 11px; }
+  .meta-label { color: var(--text-muted); }
+  .meta-value { color: var(--text-bright); font-family: monospace; }
+  .log-table { width: 100%; border-collapse: collapse; font-family: monospace; font-size: 11px; }
+  .log-table th, .log-table td { padding: 4px 6px; text-align: left; }
+  .log-table th { background: var(--bg-surface); color: var(--text-muted); position: sticky; top: 0; }
+  .log-table tr:hover { background: var(--bg-surface); }
+  .surface-item {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    margin-bottom: 8px;
+    overflow: hidden;
+  }
+  .surface-header {
+    background: var(--bg-surface);
+    padding: 6px 10px;
+    font-size: 11px;
+    font-weight: 600;
+    display: flex;
+    justify-content: space-between;
+  }
+  .surface-fields { padding: 6px 10px; font-family: monospace; font-size: 11px; }
+  .surface-field-row { display: flex; justify-content: space-between; padding: 3px 0; border-bottom: 1px solid rgba(255,255,255,0.04); }
+  .surface-field-row:last-child { border-bottom: none; }
+
+  /* Footer Playback Controls */
+  footer {
+    background: var(--bg-card);
+    border-top: 1px solid var(--border);
+    padding: 10px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    z-index: 10;
+  }
+  .timeline-container { display: flex; align-items: center; gap: 12px; }
+  .timeline-slider { flex: 1; accent-color: var(--accent); cursor: pointer; }
+  .playback-controls { display: flex; align-items: center; gap: 8px; }
+  button {
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    color: var(--text-bright);
+    padding: 5px 12px;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 12px;
+    transition: background 0.15s, border-color 0.15s;
+  }
+  button:hover { background: #262f3d; border-color: var(--accent); }
+  button.primary { background: #1f6feb; border-color: #388bfd; }
+  button.primary:hover { background: #388bfd; }
+  select {
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    color: var(--text-bright);
+    padding: 5px 8px;
+    border-radius: 4px;
+    font-size: 12px;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1><span>🛸</span> XGV2 Replay Visualizer</h1>
+  <div class="header-actions">
+    <button id="btn-load-new">Open File</button>
+    <button id="btn-sample-header">Sample Flight</button>
+    <div class="badge" id="session-badge">No Session</div>
+  </div>
+</header>
+
+<div id="drop-zone">
+  <h2>Drop Replay JSON File Here</h2>
+  <p>Select an exported <code>.replay.json</code> flight session to visualize</p>
+  <div class="drop-actions">
+    <button class="primary" id="btn-browse" onclick="document.getElementById('file-input').click();">Browse Replay File</button>
+    <button id="btn-sample-drop" onclick="loadSampleData();">Load Sample Flight</button>
+  </div>
+  <input type="file" id="file-input" accept=".json,.replay" style="display: none;">
+</div>
+
+<div id="main-content">
+  <!-- Left Side: 3D Attitude Visualizer & Integrated Flight HUD -->
+  <div class="stage-container">
+    <canvas id="viewport-3d"></canvas>
+
+    <div class="hud-overlay">
+      <!-- Top HUD Telemetry Info -->
+      <div class="hud-top-bar">
+        <div class="hud-pill">
+          <span style="color: var(--accent);">BATTERY:</span>
+          <span id="hud-batt-val" style="color: var(--accent-green);">--%</span>
+          <span id="hud-volt-val" style="color: var(--text-muted); font-size: 10px;">--V</span>
+        </div>
+        <div class="hud-pill">
+          <span style="color: var(--accent);">ATTITUDE:</span>
+          <span id="hud-attitude-val">P: 0.0° R: 0.0° Y: 0.0°</span>
+        </div>
+        <div class="hud-pill">
+          <span style="color: var(--accent);">FLOW:</span>
+          <span id="hud-flow-val">Q: --</span>
+        </div>
+        <div class="hud-pill">
+          <span style="color: var(--accent);">POS:</span>
+          <span id="hud-pos-val">X: 0 Z: 0 mm</span>
+        </div>
+      </div>
+
+      <!-- Camera View Presets Toolbar -->
+      <div class="cam-preset-bar">
+        <span class="cam-preset-label">VIEW:</span>
+        <button type="button" class="cam-btn" id="btn-cam-top" onclick="setCameraView('top')" title="Top-down overhead view">Top</button>
+        <button type="button" class="cam-btn active" id="btn-cam-iso" onclick="setCameraView('iso')" title="3/4 Aerial perspective">3/4 View</button>
+        <button type="button" class="cam-btn" id="btn-cam-side" onclick="setCameraView('side')" title="Eye-level 1cm hover inspection">Side (1cm)</button>
+        <button type="button" class="cam-btn" id="btn-cam-under" onclick="setCameraView('under')" title="Underside ToF/flow sensors">Underside</button>
+        <button type="button" class="cam-btn" id="btn-cam-reset" onclick="setCameraView('reset')" title="Reset default view">Reset</button>
+        <button type="button" class="cam-btn" id="btn-hud-toggle" onclick="toggleHudCenter()" title="Toggle Center Horizon Sight">Sight: Off</button>
+      </div>
+
+      <!-- Center Artificial Horizon Reticle (Toggleable) -->
+      <div class="hud-center-crosshair" id="hud-center-wrap" style="display: none;">
+        <canvas id="hud-horizon-canvas" width="220" height="220"></canvas>
+      </div>
+
+      <!-- Bottom HUD Tapes: Speed, Altitude, Acceleration -->
+      <div class="hud-bottom-bar">
+        <div class="hud-tape">
+          <div class="hud-tape-val" id="hud-speed-val">0</div>
+          <div class="hud-tape-lbl" id="hud-speed-lbl">Speed (mm/s)</div>
+        </div>
+        <div class="hud-tape">
+          <div class="hud-tape-val" id="hud-accel-val">0.0G</div>
+          <div class="hud-tape-lbl">Lateral G</div>
+        </div>
+        <div class="hud-tape">
+          <div class="hud-tape-val" id="hud-alt-val">0 mm</div>
+          <div class="hud-tape-lbl">Ground Alt</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Right Side: Flight Logs & Surface Data Panels -->
+  <div class="data-container">
+    <div class="tabs">
+      <button class="tab-btn active" onclick="switchTab('logs')">Flight Logs</button>
+      <button class="tab-btn" onclick="switchTab('surfaces')">Telemetry Surfaces</button>
+      <button class="tab-btn" onclick="switchTab('meta')">Session Info</button>
+    </div>
+
+    <!-- Logs Tab -->
+    <div id="tab-logs" class="tab-content active" style="padding: 0;">
+      <table class="log-table">
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Tag</th>
+            <th>Inst</th>
+            <th>Type</th>
+            <th>Code</th>
+            <th>Val</th>
+            <th>Uptime</th>
+          </tr>
+        </thead>
+        <tbody id="log-rows"></tbody>
+      </table>
+    </div>
+
+    <!-- Surfaces Tab -->
+    <div id="tab-surfaces" class="tab-content">
+      <div id="surfaces-container"></div>
+    </div>
+
+    <!-- Metadata Tab -->
+    <div id="tab-meta" class="tab-content">
+      <div class="card">
+        <div class="meta-row"><span class="meta-label">Session ID</span><span class="meta-value" id="meta-session-id">-</span></div>
+        <div class="meta-row"><span class="meta-label">Boot ID</span><span class="meta-value" id="meta-boot-id">-</span></div>
+        <div class="meta-row"><span class="meta-label">Start Time</span><span class="meta-value" id="meta-start-local">-</span></div>
+        <div class="meta-row"><span class="meta-label">Timezone</span><span class="meta-value" id="meta-timezone">-</span></div>
+        <div class="meta-row"><span class="meta-label">Duration</span><span class="meta-value" id="meta-duration">-</span></div>
+        <div class="meta-row"><span class="meta-label">Total Frames</span><span class="meta-value" id="meta-frames">-</span></div>
+        <div class="meta-row"><span class="meta-label">Visualizer Ver</span><span class="meta-value" id="meta-visualizer">v1</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<footer>
+  <div class="timeline-container">
+    <span id="current-time" style="font-family: monospace; font-size: 13px; width: 60px;">00:00.0</span>
+    <input type="range" id="timeline" class="timeline-slider" min="0" max="1000" value="0">
+    <span id="total-time" style="font-family: monospace; font-size: 13px; width: 60px;">00:00.0</span>
+  </div>
+  <div class="playback-controls">
+    <button id="btn-play">▶ Play</button>
+    <button id="btn-step-back">⏮ Step</button>
+    <button id="btn-step-fwd">⏭ Step</button>
+    <select id="speed-select">
+      <option value="0.25">0.25x</option>
+      <option value="0.5">0.5x</option>
+      <option value="1.0" selected>1.0x</option>
+      <option value="2.0">2.0x</option>
+      <option value="4.0">4.0x</option>
+    </select>
+    <span id="active-frame-info" style="font-size: 12px; color: var(--text-muted); margin-left: auto;">Ready</span>
+  </div>
+</footer>
+
+<script src="sample_replay.js"></script>
+<script id="session-data" type="application/json"></script>
+
+<script>
+  function switchTab(tab) {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+    if (tab === 'logs') {
+      document.querySelectorAll('.tab-btn')[0].classList.add('active');
+      document.getElementById('tab-logs').classList.add('active');
+    } else if (tab === 'surfaces') {
+      document.querySelectorAll('.tab-btn')[1].classList.add('active');
+      document.getElementById('tab-surfaces').classList.add('active');
+    } else {
+      document.querySelectorAll('.tab-btn')[2].classList.add('active');
+      document.getElementById('tab-meta').classList.add('active');
+    }
+  }
+
+  function formatTime(ms) {
+    if (ms == null || isNaN(ms)) return '00:00.0';
+    const totalSec = Math.floor(ms / 1000);
+    const m = Math.floor(totalSec / 60);
+    const s = totalSec % 60;
+    const tenths = Math.floor((ms % 1000) / 100);
+    return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}.${tenths}`;
+  }
+
+  function base64ToBytes(base64) {
+    const binString = atob(base64);
+    const bytes = new Uint8Array(binString.length);
+    for (let i = 0; i < binString.length; i++) {
+      bytes[i] = binString.charCodeAt(i);
+    }
+    return bytes;
+  }
+
+  function tagToString(tagInt) {
+    let s = '';
+    for (let i = 0; i < 4; i++) {
+      const byte = (tagInt >> (i * 8)) & 0xFF;
+      if (byte >= 32 && byte <= 126) s += String.fromCharCode(byte);
+      else s += '.';
+    }
+    return s;
+  }
+
+  // --- 3D Canvas Rendering Engine with Orbit Controls ---
+  const canvas3D = document.getElementById('viewport-3d');
+  const ctx3D = canvas3D.getContext('2d');
+  const horizonCanvas = document.getElementById('hud-horizon-canvas');
+  const hCtx = horizonCanvas.getContext('2d');
+
+  let currentAttitude = {
+    pitch: 0,
+    roll: 0,
+    yaw: 0,
+    altMm: 0,
+    speed: 0,
+    speedFwd: 0,
+    speedLat: 0,
+    posX: 0,
+    posZ: 0,
+    accelX: 0,
+    accelY: 0,
+    flowQ: 0,
+    battPct: null,
+    battMv: null
+  };
+
+  // Camera Orbit Parameters (Elevated 3/4 isometric perspective)
+  let camElev = 35 * Math.PI / 180; // 35 degrees elevated (looking down at vehicle)
+  let camAzim = 40 * Math.PI / 180; // 40 degrees yaw offset
+  let camDist = 420;
+  let isDragging = false;
+  let lastMouseX = 0;
+  let lastMouseY = 0;
+
+  canvas3D.addEventListener('mousedown', (e) => {
+    isDragging = true;
+    lastMouseX = e.clientX;
+    lastMouseY = e.clientY;
+  });
+
+  window.addEventListener('mouseup', () => { isDragging = false; });
+
+  window.addEventListener('mousemove', (e) => {
+    if (!isDragging) return;
+    const dx = e.clientX - lastMouseX;
+    const dy = e.clientY - lastMouseY;
+    lastMouseX = e.clientX;
+    lastMouseY = e.clientY;
+
+    camAzim += dx * 0.006;
+    // Dragging UP (dy < 0) moves camera UP over the vehicle to look DOWN at it.
+    // Dragging DOWN (dy > 0) lowers camera towards ground level and underside.
+    // Full symmetric orbit range from -87.7° (straight up at belly) to +87.7° (straight down at top)
+    camElev = Math.max(-Math.PI / 2 + 0.04, Math.min(Math.PI / 2 - 0.04, camElev - dy * 0.006));
+    updateActivePreset();
+    render3DView();
+  });
+
+  // Touch Orbit and Pinch Zoom support
+  let touchStartDist = 0;
+  let isTouchDragging = false;
+  let lastTouchX = 0;
+  let lastTouchY = 0;
+
+  canvas3D.addEventListener('touchstart', (e) => {
+    if (e.touches.length === 1) {
+      isTouchDragging = true;
+      lastTouchX = e.touches[0].clientX;
+      lastTouchY = e.touches[0].clientY;
+    } else if (e.touches.length === 2) {
+      isTouchDragging = false;
+      touchStartDist = Math.hypot(
+        e.touches[0].clientX - e.touches[1].clientX,
+        e.touches[0].clientY - e.touches[1].clientY
+      );
+    }
+  }, { passive: false });
+
+  window.addEventListener('touchend', () => {
+    isTouchDragging = false;
+    touchStartDist = 0;
+  });
+
+  window.addEventListener('touchmove', (e) => {
+    if (e.touches.length === 1 && isTouchDragging) {
+      const dx = e.touches[0].clientX - lastTouchX;
+      const dy = e.touches[0].clientY - lastTouchY;
+      lastTouchX = e.touches[0].clientX;
+      lastTouchY = e.touches[0].clientY;
+      camAzim += dx * 0.006;
+      camElev = Math.max(-Math.PI / 2 + 0.04, Math.min(Math.PI / 2 - 0.04, camElev - dy * 0.006));
+      updateActivePreset();
+      render3DView();
+    } else if (e.touches.length === 2) {
+      const dist = Math.hypot(
+        e.touches[0].clientX - e.touches[1].clientX,
+        e.touches[0].clientY - e.touches[1].clientY
+      );
+      if (touchStartDist > 0 && dist > 0) {
+        const factor = touchStartDist / dist;
+        camDist = Math.max(120, Math.min(900, camDist * factor));
+        touchStartDist = dist;
+        render3DView();
+      }
+    }
+  }, { passive: false });
+
+  canvas3D.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    camDist = Math.max(120, Math.min(900, camDist + e.deltaY * 0.4));
+    render3DView();
+  }, { passive: false });
+
+  function setCameraView(preset) {
+    document.querySelectorAll('.cam-btn').forEach(b => {
+      if (b.id !== 'btn-hud-toggle') b.classList.remove('active');
+    });
+    const btn = document.getElementById('btn-cam-' + preset);
+    if (btn) btn.classList.add('active');
+
+    switch (preset) {
+      case 'top':
+        camElev = 88 * Math.PI / 180;
+        camAzim = 0;
+        camDist = 380;
+        break;
+      case 'iso':
+        camElev = 35 * Math.PI / 180;
+        camAzim = 40 * Math.PI / 180;
+        camDist = 420;
+        break;
+      case 'side':
+        // Level ground-plane view: directly across 1cm hover gap
+        camElev = 2 * Math.PI / 180;
+        camAzim = 90 * Math.PI / 180;
+        camDist = 350;
+        break;
+      case 'under':
+        // Looking up at belly and VL6180X rangefinder from below
+        camElev = -45 * Math.PI / 180;
+        camAzim = 40 * Math.PI / 180;
+        camDist = 380;
+        break;
+      case 'reset':
+      default:
+        camElev = 35 * Math.PI / 180;
+        camAzim = 40 * Math.PI / 180;
+        camDist = 420;
+        break;
+    }
+    render3DView();
+  }
+
+  function updateActivePreset() {
+    document.querySelectorAll('.cam-btn').forEach(b => {
+      if (b.id !== 'btn-hud-toggle') b.classList.remove('active');
+    });
+  }
+
+  function resize3D() {
+    canvas3D.width = canvas3D.clientWidth;
+    canvas3D.height = canvas3D.clientHeight;
+  }
+  window.addEventListener('resize', () => { resize3D(); render3DView(); });
+
+  // 3D Point Projection via Camera Matrix
+  function projectPoint(x, y, z, w, h) {
+    // 1. Rotate point by Camera Azimuth (Yaw)
+    const cosA = Math.cos(camAzim);
+    const sinA = Math.sin(camAzim);
+    const x1 = x * cosA - z * sinA;
+    const y1 = y;
+    const z1 = x * sinA + z * cosA;
+
+    // 2. Rotate by Camera Elevation (Pitch)
+    // Positive camElev: camera is elevated ABOVE horizon looking DOWN at vehicle.
+    // Negative camElev: camera is BELOW horizon looking UP at underside.
+    const cosE = Math.cos(camElev);
+    const sinE = Math.sin(camElev);
+    const x2 = x1;
+    const y2 = y1 * cosE + z1 * sinE;
+    const z2 = -y1 * sinE + z1 * cosE;
+
+    // 3. Perspective Projection
+    const cz = z2 + camDist;
+    if (cz <= 10) return null;
+    const fov = 380;
+    const scale = fov / cz;
+    return {
+      x: w / 2 + x2 * scale,
+      y: h / 2 - y2 * scale,
+      scale: scale,
+      depth: cz
+    };
+  }
+
+  // Rotate a local model vertex by drone attitude (Pitch, Roll, Yaw) and translate by altitude
+  function transformDroneVertex(vx, vy, vz, pDeg, rDeg, yDeg, liftY) {
+    const p = pDeg * Math.PI / 180;
+    const r = rDeg * Math.PI / 180;
+    const yRot = yDeg * Math.PI / 180;
+
+    // Drone Yaw
+    let x1 = vx * Math.cos(yRot) - vz * Math.sin(yRot);
+    let y1 = vy;
+    let z1 = vx * Math.sin(yRot) + vz * Math.cos(yRot);
+
+    // Drone Pitch (positive pitch = nose up)
+    let x2 = x1;
+    let y2 = y1 * Math.cos(p) + z1 * Math.sin(p);
+    let z2 = -y1 * Math.sin(p) + z1 * Math.cos(p);
+
+    // Drone Roll (positive roll = right wing down)
+    let x3 = x2 * Math.cos(r) + y2 * Math.sin(r);
+    let y3 = -x2 * Math.sin(r) + y2 * Math.cos(r);
+    let z3 = z2;
+
+    return { x: x3, y: y3 + liftY, z: z3 };
+  }
+
+  function drawQuadRotor(ctx, cx, cy, radius, color) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, Math.max(2, radius), 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+
+// 3D Vehicle CAD Model Geometry (Extracted from construction CAD)
+  const XGV_HULL = {"v":[[-19.07,-8.93,-11.13],[-18.85,-8.93,-8.7],[-19.35,-8.93,-13.43],[-10.91,-2.98,15.53],[-11.98,-2.98,15.74],[18.85,-8.93,12.27],[18.67,-8.93,9.74],[-20.83,-2.98,-20.99],[-13.02,-2.98,16.1],[18.54,-8.93,7.13],[-20.83,-8.93,-37.5],[-20.83,-2.98,-37.5],[-14.8,-2.98,-33.31],[-15.78,-2.98,-32.83],[-16.69,-2.98,-32.22],[-17.51,-2.98,-31.5],[-18.23,-2.98,-30.68],[-18.84,-2.98,-29.77],[-19.32,-2.98,-28.79],[-19.67,-2.98,-27.76],[-11.61,-2.98,-33.95],[-12.7,-2.98,-33.88],[-13.77,-2.98,-33.66],[-6.55,-2.98,-32.24],[-7.43,-2.98,-32.83],[-8.41,-2.98,-33.31],[-9.45,-2.98,-33.66],[-10.52,-2.98,-33.88],[-19.89,-2.98,-26.68],[-19.96,-2.98,-25.6],[-19.89,-2.98,-24.51],[-19.67,-2.98,-23.43],[-19.32,-2.98,-22.4],[-18.84,-2.98,-21.42],[-18.23,-2.98,-20.51],[-17.51,-2.98,-19.69],[-10.52,-2.98,-17.32],[-9.45,-2.98,-17.53],[-8.41,-2.98,-17.88],[-7.43,-2.98,-18.36],[-6.55,-2.98,-18.95],[-6.55,-2.98,-37.5],[1.54,-2.98,22.72],[1.48,-2.98,23.81],[19.07,-8.93,-11.13],[19.35,-8.93,-13.43],[1.54,-2.98,24.9],[1.76,-2.98,25.97],[2.11,-2.98,27.01],[14.88,-2.98,33.93],[13.63,-3.67,34.76],[2.59,-2.98,27.98],[14.88,-8.93,33.93],[-14.8,-8.93,-33.31],[-5.65,-2.98,31.04],[3.2,-2.98,28.89],[17.89,-8.93,21.65],[17.89,-2.98,21.65],[-15.78,-8.93,-32.83],[-6.55,-2.98,31.49],[17.54,-8.93,20.61],[17.54,-2.98,20.61],[-18.46,-8.93,-0.9],[-4.74,-2.98,30.43],[-16.69,-8.93,-32.22],[17.05,-8.93,19.64],[17.05,-2.98,19.64],[-17.51,-8.93,-31.5],[16.45,-8.93,18.73],[16.45,-2.98,18.73],[3.92,-8.93,29.71],[15.73,-8.93,17.9],[15.73,-2.98,17.9],[-20.02,-8.93,-17.58],[-20.4,-8.93,-19.39],[14.9,-8.93,17.18],[11.61,-8.93,-17.25],[-6.55,-2.98,16.13],[-18.23,-8.93,-30.68],[20.02,-8.93,-17.58],[14.9,-2.98,17.18],[-18.84,-8.93,-29.77],[-19.32,-8.93,-28.79],[-20.83,-8.93,-20.99],[-19.67,-8.93,-27.76],[-6.62,-2.98,16.1],[13.99,-8.93,16.58],[13.99,-2.98,16.58],[-7.66,-2.98,15.74],[13.02,-8.93,16.1],[-12.7,-8.93,-33.88],[-11.61,-8.93,-33.95],[13.02,-2.98,16.1],[-8.73,-2.98,15.53],[-13.77,-8.93,-33.66],[-9.82,-2.98,15.46],[11.98,-2.98,15.74],[-6.55,-2.98,33.93],[-18.1,-2.98,22.72],[-7.43,-8.93,-32.83],[10.91,-2.98,15.53],[-18.17,-2.98,23.81],[-8.41,-8.93,-33.31],[-18.1,-2.98,24.9],[-9.45,-8.93,-33.66],[-17.89,-2.98,25.97],[11.98,-2.98,31.88],[-10.52,-8.93,-33.88],[4.74,-8.93,30.43],[5.65,-8.93,31.04],[20.4,-8.93,-19.39],[13.02,-2.98,31.52],[-19.89,-8.93,-26.68],[20.83,-8.93,-20.99],[-19.96,-8.93,-25.6],[-3.92,-2.98,17.9],[13.99,-2.98,31.04],[-6.55,-2.98,6.38],[-19.89,-8.93,-24.51],[-19.63,-2.98,18.96],[-19.35,-2.98,17.01],[-6.55,1.79,-13.1],[14.9,-8.93,30.43],[14.9,-2.98,30.43],[-6.55,-2.98,-13.1],[-19.07,-2.98,14.7],[15.73,-8.93,29.71],[-18.85,-2.98,12.27],[15.73,-2.98,29.71],[-16.69,-2.98,-18.97],[-18.67,-2.98,9.74],[-15.78,-2.98,-18.36],[16.45,-8.93,28.89],[16.45,-2.98,28.89],[-19.66,-8.93,-15.6],[-19.66,-2.98,-15.6],[17.05,-8.93,27.98],[17.05,-2.98,27.98],[17.54,-8.93,27.01],[-6.55,-8.93,-37.5],[17.54,-2.98,27.01],[-18.54,-8.93,-3.56],[-6.55,1.44,-2.38],[-6.39,1.79,-2.38],[-18.67,-8.93,-6.17],[-18.67,-2.98,-6.17],[17.89,-8.93,25.97],[17.89,-2.98,25.97],[-6.55,1.79,-2.38],[20.83,-2.98,-37.5],[20.83,-8.93,-37.5],[18.1,-8.93,24.9],[18.1,-2.98,24.9],[-18.85,-2.98,-8.7],[-4.17,-2.98,-37.5],[-3.92,-2.98,29.71],[18.17,-8.93,23.81],[-19.07,-2.98,-11.13],[18.17,-2.98,23.81],[17.9,-8.93,31.93],[-19.35,-2.98,-13.43],[17.9,-2.98,31.93],[-1.38,5.7,-34.52],[0.0,5.97,-34.52],[-13.99,-8.93,16.58],[-2.54,4.92,-34.52],[-14.9,-8.93,17.18],[18.1,-8.93,22.72],[18.1,-2.98,22.72],[-1.6,6.23,-34.52],[-15.73,-8.93,17.9],[-16.45,-8.93,18.73],[-3.32,3.76,-34.52],[-17.05,-8.93,19.64],[-2.95,5.33,-34.52],[19.63,-2.98,18.96],[-20.02,-2.98,-17.58],[-17.54,-8.93,20.61],[-3.59,2.38,-34.52],[19.63,-8.93,18.96],[5.95,-8.93,33.93],[-20.4,-2.98,-19.39],[-17.89,-8.93,21.65],[19.96,-8.93,-25.6],[-3.32,1.01,-34.52],[5.95,-2.98,6.38],[-2.54,-0.15,-34.52],[-6.82,-2.98,6.15],[-8.84,-2.98,0.26],[-10.91,-8.93,15.53],[-9.82,-8.93,15.46],[-1.38,-0.93,-34.52],[-2.95,-0.57,-34.52],[-11.98,-8.93,15.74],[3.2,-8.93,18.73],[-14.8,-2.98,-17.88],[19.63,-8.93,30.37],[0.0,-1.2,-34.52],[19.63,-2.98,30.37],[2.14,-2.98,9.65],[-13.02,-8.93,16.1],[19.35,-2.98,17.01],[2.59,-8.93,19.64],[1.38,-0.93,-34.52],[19.35,-8.93,17.01],[-2.11,-2.98,20.61],[-2.59,-2.98,19.64],[2.54,-0.15,-34.52],[-6.62,-8.93,16.1],[2.11,-8.93,20.61],[-13.77,-2.98,-17.53],[11.61,-8.93,-33.95],[-3.2,-2.98,18.73],[-12.7,-2.98,-17.32],[-7.66,-8.93,15.74],[9.45,-8.93,-33.66],[9.45,-2.98,-33.66],[1.76,-8.93,21.65],[3.32,1.01,-34.52],[-11.61,-2.98,-17.25],[8.41,-8.93,-33.31],[2.95,-0.57,-34.52],[8.41,-2.98,-33.31],[-8.73,-8.93,15.53],[19.07,-2.98,14.7],[19.07,-8.93,14.7],[7.43,-8.93,-32.83],[3.59,2.38,-34.52],[7.43,-2.98,-32.83],[-8.15,-2.98,-6.15],[18.85,-2.98,12.27],[6.52,-8.93,-32.22],[6.52,-2.98,-32.22],[1.54,-8.93,22.72],[-18.1,-8.93,22.72],[3.32,3.76,-34.52],[1.48,-8.93,23.81],[5.95,-2.98,-31.72],[-19.67,-8.93,-23.43],[2.54,4.92,-34.52],[10.52,-8.93,-33.88],[10.52,-2.98,-33.88],[1.54,-8.93,24.9],[11.61,-2.98,-33.95],[-18.17,-8.93,23.81],[-19.32,-8.93,-22.4],[1.76,-8.93,25.97],[1.38,5.7,-34.52],[2.95,5.33,-34.52],[-18.1,-8.93,24.9],[2.11,-8.93,27.01],[-18.84,-8.93,-21.42],[0.0,6.55,-34.52],[2.59,-8.93,27.98],[-17.89,-8.93,25.97],[19.67,-8.93,-27.76],[-18.23,-8.93,-20.51],[19.67,-2.98,-27.76],[1.6,6.23,-34.52],[7.55,-2.98,-6.15],[8.24,-2.98,0.26],[19.32,-8.93,-28.79],[19.32,-2.98,-28.79],[9.82,-2.98,15.46],[8.73,-2.98,15.53],[-17.51,-8.93,-19.69],[-17.54,-8.93,27.01],[-17.05,-8.93,27.98],[18.84,-8.93,-29.77],[3.85,0.79,-34.52],[18.84,-2.98,-29.77],[4.17,2.38,-34.52],[3.2,-8.93,28.89],[7.66,-2.98,15.74],[-16.69,-8.93,-18.97],[-3.2,-2.98,28.89],[3.85,3.98,-34.52],[-16.45,-8.93,28.89],[18.23,-8.93,-30.68],[6.62,-2.98,16.1],[18.23,-2.98,-30.68],[-15.78,-8.93,-18.36],[-2.59,-2.98,27.98],[17.51,-8.93,-31.5],[-14.8,-8.93,-17.88],[17.51,-2.98,-31.5],[5.95,-2.98,16.43],[-1.6,-1.47,-34.52],[0.0,-1.79,-34.52],[-2.11,-2.98,27.01],[1.6,-1.47,-34.52],[-3.85,3.98,-34.52],[-4.17,2.38,-34.52],[-3.85,0.79,-34.52],[20.83,-2.98,-20.99],[16.69,-8.93,-32.22],[16.69,-2.98,-32.22],[-13.77,-8.93,-17.53],[-12.7,-8.93,-17.32],[15.78,-8.93,-32.83],[15.78,-2.98,-32.83],[-11.61,-8.93,-17.25],[-1.76,-2.98,25.97],[14.8,-8.93,-33.31],[14.8,-2.98,-33.31],[5.95,-2.98,31.19],[-1.54,-2.98,24.9],[6.62,-2.98,31.52],[-10.52,-8.93,-17.32],[13.77,-8.93,-33.66],[13.77,-2.98,-33.66],[-1.47,-2.98,23.81],[7.66,-2.98,31.88],[12.7,-8.93,-33.88],[12.7,-2.98,-33.88],[-17.54,-2.98,27.01],[-1.54,-2.98,22.72],[8.73,-2.98,32.09],[-1.76,-2.98,21.65],[-17.05,-2.98,27.98],[-19.35,-8.93,17.01],[-19.63,-8.93,18.96],[9.82,-2.98,32.16],[6.52,-8.93,-18.97],[6.52,-2.98,-18.97],[5.95,-2.98,-19.47],[-19.07,-8.93,14.7],[-16.45,-2.98,28.89],[7.43,-8.93,-18.36],[3.26,-8.93,-25.6],[7.43,-2.98,-18.36],[8.41,-8.93,-17.88],[10.91,-2.98,32.09],[8.41,-2.98,-17.88],[-2.11,-8.93,20.61],[-15.73,-2.98,29.71],[9.45,-8.93,-17.53],[9.45,-2.98,-17.53],[-14.9,-2.98,30.43],[-2.59,-8.93,19.64],[-3.2,-8.93,18.73],[10.52,-8.93,-17.32],[10.52,-2.98,-17.32],[-13.99,-2.98,31.04],[5.95,-2.98,33.93],[11.61,-2.98,-17.25],[12.7,-8.93,-17.32],[12.7,-2.98,-17.32],[6.23,-2.98,6.15],[13.77,-8.93,-17.53],[13.77,-2.98,-17.53],[8.73,-8.93,15.53],[9.82,-8.93,15.46],[14.8,-8.93,-17.88],[14.8,-2.98,-17.88],[7.66,-8.93,15.74],[15.78,-8.93,-18.36],[-1.79,-8.93,17.74],[15.78,-2.98,-18.36],[-13.02,-2.98,31.52],[6.62,-8.93,16.1],[-19.63,-8.93,30.91],[-2.73,-2.98,9.65],[-11.98,-2.98,31.88],[-10.91,-2.98,32.09],[-9.82,-2.98,32.16],[16.69,-8.93,-18.97],[-3.2,-8.93,28.89],[16.69,-2.98,-18.97],[-8.73,-2.98,32.09],[-2.59,-8.93,27.98],[17.51,-8.93,-19.69],[-2.11,-8.93,27.01],[17.51,-2.98,-19.69],[18.23,-8.93,-20.51],[18.23,-2.98,-20.51],[-7.66,-2.98,31.88],[11.98,-8.93,15.74],[-13.99,-2.98,16.58],[5.95,-2.98,-13.1],[-1.76,-8.93,25.97],[-6.62,-2.98,31.52],[10.91,-8.93,15.53],[18.84,-8.93,-21.42],[-14.9,-2.98,17.18],[18.84,-2.98,-21.42],[-1.54,-8.93,24.9],[6.62,-8.93,31.52],[-15.73,-2.98,17.9],[19.32,-8.93,-22.4],[19.32,-2.98,-22.4],[7.66,-8.93,31.88],[-16.45,-2.98,18.73],[-1.47,-8.93,23.81],[19.67,-8.93,-23.43],[19.67,-2.98,-23.43],[8.73,-8.93,32.09],[-17.05,-2.98,19.64],[19.89,-8.93,-24.51],[-15.48,-2.98,33.93],[19.89,-2.98,-24.51],[-1.54,-8.93,22.72],[9.82,-8.93,32.16],[-1.76,-8.93,21.65],[-17.54,-2.98,20.61],[5.95,0.78,-5.18],[10.91,-8.93,32.09],[-17.89,-2.98,21.65],[19.96,-2.98,-25.6],[11.98,-8.93,31.88],[-18.49,-2.98,31.93],[-19.63,-2.98,30.91],[5.95,1.44,-2.38],[13.02,-8.93,31.52],[-15.73,-8.93,29.71],[13.99,-8.93,31.04],[-14.9,-8.93,30.43],[19.89,-8.93,-26.68],[19.89,-2.98,-26.68],[5.95,1.79,-13.1],[-13.99,-8.93,31.04],[-6.55,0.78,-5.18],[19.66,-2.98,-15.6],[5.95,1.79,-2.38],[19.66,-8.93,-15.6],[5.52,1.79,-4.92],[-6.55,-2.98,-8.61],[-13.02,-8.93,31.52],[18.67,-2.98,-6.17],[5.8,1.79,-2.38],[-11.98,-8.93,31.88],[-9.45,-8.93,-17.53],[18.85,-2.98,-8.7],[-3.26,-8.93,-25.6],[-10.91,-8.93,32.09],[-8.41,-8.93,-17.88],[19.07,-2.98,-11.13],[-9.82,-8.93,32.16],[19.35,-2.98,-13.43],[-8.73,-8.93,32.09],[-7.43,-8.93,-18.36],[-7.66,-8.93,31.88],[-6.62,-8.93,31.52],[20.02,-2.98,-17.58],[9.12,-5.38,36.81],[6.54,-5.95,37.5],[20.4,-2.98,-19.39],[9.12,-6.53,36.81],[13.63,-8.24,34.76],[-3.54,-8.93,-27.76],[-3.54,-2.98,-27.76],[-3.89,-8.93,-28.79],[18.54,-2.98,-3.56],[-3.89,-2.98,-28.79],[-15.48,-8.93,33.93],[3.16,1.79,-8.55],[1.35,8.92,-4.8],[-0.3,8.92,-5.44],[-0.3,1.79,-9.9],[-18.49,-8.93,31.93],[2.48,8.92,-3.07],[-3.89,-8.93,-22.4],[-3.89,-2.98,-22.4],[-3.54,-8.93,-23.43],[-3.54,-2.98,-23.43],[2.73,8.92,-0.8],[-7.14,-5.95,37.5],[-9.72,-5.38,36.81],[-3.33,-8.93,-24.51],[-14.23,-3.67,34.76],[-3.33,-2.98,-24.51],[2.01,8.92,1.29],[-3.26,-2.98,-25.6],[18.67,-2.98,9.74],[-3.33,-8.93,-26.68],[-14.23,-8.24,34.76],[-3.33,-2.98,-26.68],[-9.72,-6.53,36.81],[0.56,8.92,2.53],[18.54,-2.98,7.13],[-1.16,8.92,2.53],[18.46,-2.98,4.47],[18.44,-2.98,1.79],[-3.92,-8.93,17.9],[18.46,-2.98,-0.9],[-2.61,8.92,1.29],[-3.32,8.92,-0.8],[-3.08,8.92,-3.07],[-3.92,-8.93,29.71],[5.95,-2.98,-8.61],[-3.76,1.79,-8.55],[-1.95,8.92,-4.8],[18.54,-8.93,-3.56],[18.67,-8.93,-6.17],[18.85,-8.93,-8.7],[5.7,-8.93,-31.5],[5.7,-2.98,-31.5],[-18.54,-2.98,-3.56],[4.98,-8.93,-30.68],[4.98,-2.98,-30.68],[4.38,-8.93,-29.77],[4.38,-2.98,-29.77],[-6.12,1.79,-4.92],[3.89,-8.93,-28.79],[3.89,-2.98,-28.79],[-18.54,-2.98,7.13],[3.54,-8.93,-27.76],[3.54,-2.98,-27.76],[-18.46,-2.98,4.47],[18.46,-8.93,4.47],[18.44,-8.93,1.79],[3.33,-8.93,-26.68],[3.33,-2.98,-26.68],[-4.38,-8.93,-29.77],[18.46,-8.93,-0.9],[3.26,-2.98,-25.6],[-4.98,-8.93,-30.68],[-18.44,-2.98,1.79],[3.33,-8.93,-24.51],[3.33,-2.98,-24.51],[-5.7,-8.93,-31.5],[-18.46,-2.98,-0.9],[3.54,-8.93,-23.43],[3.54,-2.98,-23.43],[-6.52,-8.93,-32.22],[0.0,5.97,-20.24],[3.89,-8.93,-22.4],[3.89,-2.98,-22.4],[-1.38,5.7,-20.24],[4.38,-8.93,-21.42],[4.38,-2.98,-21.42],[4.98,-8.93,-20.51],[4.98,-2.98,-20.51],[-2.54,4.92,-20.24],[-18.85,-8.93,12.27],[5.7,-8.93,-19.69],[-1.6,6.23,-20.24],[5.7,-2.98,-19.69],[-18.67,-8.93,9.74],[-18.54,-8.93,7.13],[-3.32,3.76,-20.24],[-6.52,-8.93,-18.97],[-2.95,5.33,-20.24],[5.65,-8.93,16.58],[-18.46,-8.93,4.47],[-5.7,-8.93,-19.69],[5.65,-2.98,16.58],[-3.59,2.38,-20.24],[-4.98,-8.93,-20.51],[-18.44,-8.93,1.79],[4.74,-8.93,17.18],[4.74,-2.98,17.18],[-4.38,-8.93,-21.42],[3.92,-8.93,17.9],[3.92,-2.98,17.9],[-3.32,1.01,-20.24],[3.92,-2.98,29.71],[-2.54,-0.15,-20.24],[-4.74,-8.93,17.18],[4.74,-2.98,30.43],[-5.65,-8.93,16.58],[-1.38,-0.93,-20.24],[-2.95,-0.57,-20.24],[5.65,-2.98,31.04],[0.0,-1.2,-20.24],[1.38,-0.93,-20.24],[3.2,-2.98,18.73],[2.54,-0.15,-20.24],[2.59,-2.98,19.64],[2.11,-2.98,20.61],[3.32,1.01,-20.24],[2.95,-0.57,-20.24],[1.76,-2.98,21.65],[-5.65,-8.93,31.04],[3.59,2.38,-20.24],[-4.74,-8.93,30.43],[3.32,3.76,-20.24],[2.54,4.92,-20.24],[1.38,5.7,-20.24],[2.95,5.33,-20.24],[0.0,6.55,-20.24],[1.6,6.23,-20.24],[4.17,2.38,-20.24],[3.85,3.98,-20.24],[3.85,0.79,-20.24],[1.6,-1.47,-20.24],[0.0,-1.79,-20.24],[-1.6,-1.47,-20.24],[-4.38,-2.98,-29.77],[-4.98,-2.98,-30.68],[-4.17,2.38,-20.24],[-3.85,3.98,-20.24],[-5.7,-2.98,-31.5],[-6.52,-2.98,-32.22],[-3.85,0.79,-20.24],[-6.52,-2.98,-18.97],[-5.7,-2.98,-19.69],[-4.98,-2.98,-20.51],[-4.38,-2.98,-21.42],[-4.74,-2.98,17.18],[-5.65,-2.98,16.58]],"f":[[1,298,0],[7,10,11],[14,11,13],[16,11,15],[18,11,17],[19,11,18],[22,11,21],[25,41,24],[23,24,41],[26,41,25],[27,41,26],[20,41,27],[19,28,11],[7,11,29],[32,7,31],[33,7,32],[124,39,40],[38,39,124],[37,38,124],[20,21,41],[12,11,22],[12,13,11],[14,15,11],[16,17,11],[41,21,11],[0,297,2],[302,46,47],[7,30,31],[30,7,29],[28,29,11],[51,282,48],[57,167,56],[57,56,60],[57,60,61],[58,53,10],[61,60,65],[61,65,66],[66,65,68],[66,68,69],[8,127,4],[69,68,71],[69,71,72],[141,543,144],[353,349,45],[360,492,341],[346,76,494],[64,58,10],[67,64,10],[72,71,75],[72,75,80],[78,67,10],[81,78,10],[80,75,86],[80,86,87],[59,54,97],[88,117,85],[77,85,117],[87,86,89],[87,89,92],[74,251,83],[93,117,88],[92,89,96],[95,3,187],[90,10,94],[94,10,53],[101,119,98],[99,139,102],[107,104,139],[104,102,139],[112,84,10],[155,344,63],[42,43,311],[302,306,46],[302,48,289],[47,48,302],[51,55,282],[397,120,392],[93,95,117],[125,388,120],[116,122,123],[126,128,123],[126,123,122],[73,176,134],[128,126,132],[128,132,133],[135,160,134],[2,134,160],[133,132,136],[133,136,137],[137,136,138],[137,138,140],[130,187,127],[82,81,10],[139,10,90],[139,90,91],[91,107,139],[145,141,144],[118,114,83],[140,138,146],[140,146,147],[143,142,148],[112,10,114],[83,114,10],[84,82,10],[147,146,151],[147,151,152],[145,144,1],[145,1,153],[139,41,10],[11,10,41],[154,150,149],[153,1,0],[153,0,157],[152,151,156],[152,156,158],[12,53,58],[12,58,13],[157,0,2],[157,2,160],[13,58,64],[13,64,14],[103,411,101],[105,411,103],[411,119,101],[8,378,127],[187,4,127],[275,344,155],[14,64,67],[14,67,15],[161,159,49],[78,16,15],[78,15,67],[158,156,167],[158,167,168],[81,17,16],[81,16,78],[174,165,162],[174,162,169],[200,193,538],[82,18,17],[82,17,81],[168,167,57],[164,200,534],[84,19,18],[84,18,82],[50,49,52],[159,52,49],[166,164,534],[174,172,165],[63,344,54],[91,90,21],[91,21,20],[135,134,176],[534,326,166],[174,291,172],[21,90,94],[21,94,22],[176,73,74],[176,74,181],[22,94,53],[22,53,12],[83,7,74],[7,181,74],[196,175,179],[23,524,99],[23,99,24],[293,192,184],[293,184,178],[173,171,320],[24,99,102],[24,102,25],[186,192,191],[186,184,192],[287,191,192],[175,196,198],[25,102,104],[25,104,26],[26,104,107],[26,107,27],[175,201,204],[175,204,179],[539,538,189],[193,189,538],[27,107,91],[27,91,20],[210,213,160],[290,221,203],[197,288,203],[204,201,224],[357,202,194],[19,84,28],[112,28,84],[215,240,139],[150,139,240],[150,240,211],[211,313,150],[161,198,196],[28,112,114],[28,114,29],[196,159,161],[115,199,212],[219,36,124],[426,160,213],[202,357,209],[118,30,29],[118,29,114],[221,218,207],[207,203,221],[216,215,220],[216,220,222],[224,225,204],[37,124,36],[222,220,226],[222,226,228],[334,403,209],[221,269,218],[118,31,30],[223,214,549],[228,226,231],[228,231,232],[225,224,230],[225,230,5],[213,219,426],[232,231,237],[276,248,235],[276,235,227],[211,240,241],[211,241,243],[236,393,242],[5,230,473],[5,473,6],[320,321,173],[118,83,238],[393,386,242],[239,248,247],[239,235,248],[258,247,248],[215,216,240],[241,240,216],[479,9,473],[6,473,9],[265,35,34],[238,83,245],[554,566,199],[212,199,566],[35,265,129],[386,380,242],[162,163,169],[252,169,163],[247,258,163],[252,163,258],[321,361,244],[249,361,254],[257,255,261],[257,261,262],[254,361,266],[308,37,36],[380,372,250],[372,370,250],[256,251,74],[262,261,268],[262,268,270],[269,271,227],[227,218,269],[276,227,271],[270,268,278],[270,278,280],[435,38,37],[266,361,267],[253,250,370],[280,278,283],[280,283,285],[197,191,288],[287,288,191],[290,203,288],[279,185,273],[291,292,178],[178,172,291],[293,178,292],[282,55,275],[289,48,282],[281,2,284],[185,279,286],[38,435,39],[285,283,295],[285,295,296],[296,295,299],[296,299,300],[113,294,150],[149,150,294],[70,367,108],[39,440,40],[284,2,297],[300,299,303],[300,303,304],[306,311,46],[304,303,309],[304,309,310],[43,46,311],[312,344,307],[310,309,313],[310,313,314],[108,180,109],[170,166,326],[189,190,539],[190,223,544],[549,544,223],[298,1,301],[317,344,312],[314,313,211],[314,211,243],[319,411,315],[322,344,317],[305,307,344],[323,324,325],[323,325,535],[328,330,324],[328,324,323],[222,154,216],[357,339,209],[506,503,451],[503,500,451],[513,451,500],[228,154,222],[331,333,330],[331,330,328],[327,411,319],[105,315,411],[232,154,228],[336,337,333],[336,333,331],[249,244,361],[206,212,566],[551,554,199],[237,154,232],[301,1,308],[297,0,298],[334,209,339],[340,339,357],[97,54,344],[337,336,342],[341,342,336],[338,410,335],[238,31,118],[49,344,322],[49,322,332],[342,341,76],[342,76,345],[346,347,345],[346,345,76],[264,185,263],[264,273,185],[185,348,263],[238,245,31],[32,31,245],[349,350,347],[349,347,346],[483,340,357],[353,354,350],[353,350,349],[32,245,33],[251,33,245],[459,277,361],[343,399,338],[352,509,351],[216,154,241],[251,256,33],[34,33,256],[356,358,354],[356,354,353],[265,34,256],[363,399,359],[364,399,363],[280,149,270],[129,265,274],[97,399,365],[359,399,343],[358,356,368],[366,368,356],[281,131,129],[281,129,274],[296,149,285],[371,373,368],[371,368,366],[182,177,321],[177,173,321],[326,320,170],[244,234,321],[234,182,321],[262,270,149],[373,371,374],[373,374,375],[70,272,367],[180,108,367],[131,284,195],[284,131,281],[8,164,378],[379,419,124],[304,149,300],[378,164,166],[378,166,384],[375,374,383],[375,383,385],[377,6,382],[314,149,310],[384,166,170],[384,170,388],[272,253,370],[370,367,272],[297,210,195],[297,195,284],[385,383,389],[385,389,390],[348,185,471],[199,478,185],[390,389,394],[390,394,395],[171,392,388],[171,388,170],[109,180,387],[395,394,398],[395,398,400],[173,397,392],[173,392,171],[298,213,210],[298,210,297],[396,391,180],[391,387,180],[330,379,324],[117,480,362],[177,404,397],[177,397,173],[213,298,301],[213,301,219],[410,338,399],[364,365,399],[97,365,369],[97,369,376],[97,376,381],[97,381,59],[36,219,308],[301,308,219],[333,379,330],[182,407,404],[182,404,177],[183,408,398],[400,398,408],[335,410,327],[411,327,410],[120,397,119],[182,98,407],[403,401,233],[401,393,233],[260,465,429],[260,429,412],[260,412,405],[260,405,259],[337,379,333],[406,52,409],[190,189,3],[190,3,95],[459,414,277],[267,361,277],[413,409,52],[408,183,417],[408,417,418],[325,324,379],[3,189,193],[3,193,4],[415,413,52],[342,379,337],[255,257,417],[418,417,257],[4,193,200],[4,200,8],[438,489,347],[419,405,423],[412,423,405],[8,200,164],[45,422,424],[188,229,421],[188,421,142],[143,188,142],[236,233,393],[250,246,380],[246,242,380],[233,217,403],[217,209,403],[416,454,420],[414,459,416],[424,422,443],[77,560,208],[77,208,85],[426,219,124],[465,460,429],[354,358,438],[85,208,214],[85,214,88],[432,494,428],[468,329,433],[329,468,518],[88,214,223],[88,223,93],[455,458,419],[93,223,190],[93,190,95],[44,494,436],[436,494,432],[422,438,358],[427,454,430],[434,430,454],[406,402,52],[180,52,402],[402,396,180],[431,308,543],[234,98,182],[500,498,139],[498,495,139],[455,419,425],[438,45,44],[438,44,436],[419,423,425],[429,425,423],[98,234,244],[98,244,101],[97,344,445],[509,510,351],[382,9,352],[45,438,422],[435,431,543],[249,103,101],[249,101,244],[358,368,422],[121,124,419],[424,443,79],[254,105,103],[254,103,249],[444,344,50],[445,344,444],[49,50,344],[454,475,180],[446,110,79],[446,79,443],[260,471,465],[105,254,266],[395,294,390],[294,113,110],[294,110,446],[52,180,448],[448,180,447],[445,447,180],[450,449,451],[450,451,453],[448,50,52],[319,266,267],[423,412,429],[437,454,439],[437,434,454],[427,420,454],[439,180,441],[308,144,543],[455,456,457],[455,457,458],[50,448,447],[50,447,444],[319,267,277],[431,37,308],[444,447,445],[454,416,459],[462,552,461],[37,431,435],[425,460,456],[425,456,455],[462,461,463],[462,463,464],[352,351,264],[352,264,263],[425,429,460],[464,463,468],[464,468,470],[97,445,466],[97,466,467],[97,467,469],[97,469,399],[264,351,355],[264,355,273],[470,468,433],[470,433,472],[39,435,440],[273,355,360],[273,360,279],[472,433,474],[472,474,476],[445,180,466],[477,180,475],[477,466,180],[230,92,473],[119,411,321],[279,360,286],[449,450,474],[476,474,450],[477,467,466],[259,452,260],[473,348,479],[595,40,541],[361,321,411],[229,426,421],[479,348,481],[483,115,212],[375,446,373],[475,469,477],[467,477,469],[100,352,263],[321,320,120],[321,120,119],[187,485,117],[480,117,485],[469,475,454],[469,454,399],[96,89,377],[484,260,452],[558,115,483],[120,320,326],[120,326,125],[294,446,385],[382,100,377],[96,377,100],[105,266,315],[482,260,484],[481,260,482],[142,421,148],[148,421,121],[421,426,121],[125,326,127],[385,390,294],[382,352,100],[487,502,491],[124,121,426],[315,266,319],[400,408,294],[387,307,305],[387,305,109],[538,130,127],[490,458,457],[490,457,491],[505,508,187],[117,95,187],[237,231,495],[237,495,496],[277,327,319],[391,312,307],[391,307,387],[149,294,408],[486,485,188],[187,188,485],[498,499,496],[498,496,495],[396,317,312],[396,312,391],[494,44,346],[327,277,335],[414,335,277],[457,456,460],[457,460,465],[457,465,471],[457,471,478],[457,478,480],[457,480,485],[457,485,486],[457,486,487],[457,487,491],[500,501,499],[500,499,498],[317,396,402],[317,402,322],[145,153,229],[502,487,143],[487,486,143],[188,143,486],[490,121,458],[121,419,458],[416,338,335],[416,335,414],[490,491,502],[503,504,501],[503,501,500],[505,187,130],[506,507,504],[506,504,503],[322,402,332],[406,332,402],[420,343,338],[420,338,416],[45,349,44],[143,148,502],[148,121,502],[106,332,409],[409,332,406],[188,187,508],[490,502,121],[420,359,343],[507,506,512],[511,512,506],[106,409,111],[413,111,409],[471,185,478],[512,511,329],[512,329,515],[362,480,199],[478,199,480],[517,188,508],[518,519,515],[518,515,329],[413,415,111],[116,111,415],[452,259,428],[522,523,519],[522,519,518],[427,359,420],[122,116,415],[492,493,341],[493,494,341],[349,346,44],[514,492,360],[526,527,523],[526,523,522],[432,259,436],[438,436,489],[345,347,489],[430,363,359],[430,359,427],[521,188,517],[229,188,497],[497,145,229],[514,452,492],[529,530,527],[529,527,526],[260,348,471],[544,539,190],[434,364,363],[434,363,430],[531,532,530],[531,530,529],[428,493,452],[492,452,493],[535,537,532],[535,532,531],[533,542,528],[364,434,437],[364,437,365],[510,514,355],[493,428,494],[439,369,365],[439,365,437],[535,325,537],[441,376,369],[441,369,439],[591,542,540],[536,528,542],[286,360,543],[286,543,546],[534,200,538],[440,543,541],[442,381,376],[442,376,441],[379,489,419],[171,170,320],[442,59,381],[545,541,543],[546,543,550],[546,550,551],[590,591,547],[533,540,542],[9,479,481],[9,481,509],[405,419,489],[141,62,543],[551,550,553],[551,553,554],[509,481,482],[509,482,510],[549,543,62],[329,511,474],[454,459,410],[399,454,410],[521,62,497],[411,410,361],[459,361,410],[484,514,510],[484,510,482],[497,141,145],[557,562,555],[70,556,55],[511,506,474],[347,350,438],[350,354,438],[373,443,368],[345,489,342],[379,342,489],[489,436,259],[432,428,259],[127,326,534],[108,559,556],[108,556,70],[449,474,506],[125,127,384],[378,384,127],[452,514,484],[587,562,561],[594,555,562],[109,563,559],[109,559,108],[534,538,127],[388,125,384],[489,259,405],[422,368,443],[564,586,561],[557,561,562],[443,373,446],[130,538,539],[130,539,505],[109,305,563],[3,4,187],[451,449,506],[505,539,544],[505,544,508],[554,553,566],[194,566,553],[567,571,565],[508,544,549],[508,549,517],[202,568,566],[202,566,194],[375,385,446],[560,543,208],[392,120,388],[209,569,568],[209,568,202],[404,119,397],[395,400,294],[517,549,62],[517,62,521],[217,572,569],[217,569,209],[584,571,570],[516,513,500],[217,42,572],[441,180,442],[141,497,62],[98,119,407],[407,119,404],[418,149,408],[69,201,66],[61,66,175],[573,442,180],[233,42,217],[72,201,69],[567,570,571],[582,584,574],[149,418,257],[262,149,257],[280,285,149],[296,300,149],[304,310,149],[461,552,529],[531,529,552],[535,531,548],[42,233,236],[42,236,43],[463,522,468],[242,46,43],[242,43,236],[433,329,474],[149,314,243],[243,241,154],[149,243,154],[246,47,46],[246,46,242],[10,7,83],[250,48,47],[250,47,246],[348,473,100],[579,576,577],[581,579,578],[577,578,579],[220,215,139],[454,180,439],[253,51,48],[253,48,250],[226,220,139],[272,51,253],[581,578,525],[528,536,525],[580,525,536],[581,525,580],[548,545,543],[440,435,543],[214,208,549],[558,357,560],[543,560,357],[51,272,55],[55,272,70],[99,524,139],[520,139,524],[576,583,574],[579,583,576],[582,574,583],[116,123,49],[150,154,139],[41,139,154],[255,417,150],[483,357,558],[549,208,543],[161,49,123],[261,255,150],[570,574,584],[205,334,339],[205,339,206],[268,261,150],[150,278,268],[128,161,123],[206,339,340],[206,340,212],[278,150,283],[295,283,150],[585,586,565],[585,565,571],[564,565,586],[587,561,586],[212,340,483],[488,575,180],[573,180,575],[453,451,513],[453,513,588],[299,295,150],[137,198,133],[303,299,150],[309,303,150],[488,367,275],[488,275,155],[35,129,176],[588,513,516],[588,516,589],[140,198,137],[133,161,128],[275,367,370],[275,370,282],[131,135,129],[540,547,591],[313,309,150],[589,516,520],[589,520,592],[147,198,140],[180,367,488],[282,370,372],[282,372,289],[592,520,524],[592,524,593],[590,547,594],[555,594,547],[593,524,23],[543,360,328],[323,543,328],[580,252,258],[580,258,581],[521,497,188],[336,331,360],[331,328,360],[289,372,380],[289,380,302],[440,541,40],[581,258,248],[581,248,579],[341,336,360],[302,380,386],[302,386,306],[545,596,595],[545,595,541],[543,535,548],[76,341,494],[596,545,548],[596,548,597],[306,386,393],[306,393,311],[135,131,160],[597,548,552],[597,552,598],[248,276,579],[311,393,401],[311,401,316],[495,231,139],[181,35,176],[353,45,356],[598,552,462],[316,401,403],[316,403,318],[231,226,139],[45,424,356],[579,276,583],[111,116,49],[106,111,49],[332,106,49],[334,205,403],[318,403,205],[115,558,599],[366,356,424],[424,79,366],[276,271,582],[276,582,583],[599,558,560],[599,560,600],[584,582,269],[271,269,582],[600,560,77],[520,516,500],[139,520,500],[160,426,157],[394,389,113],[374,110,383],[573,54,59],[573,59,442],[584,221,571],[575,63,54],[575,54,573],[269,221,584],[63,575,155],[488,155,575],[175,66,201],[113,383,110],[221,290,571],[389,383,113],[518,468,522],[195,160,131],[571,290,585],[588,501,453],[522,463,526],[398,394,113],[150,183,113],[175,198,158],[152,158,198],[290,288,586],[290,586,585],[161,133,198],[398,113,183],[417,183,150],[593,23,154],[288,287,587],[288,587,586],[153,157,229],[426,229,157],[195,210,160],[463,461,526],[529,526,461],[176,129,135],[41,154,23],[562,587,192],[79,110,371],[371,366,79],[61,175,57],[80,224,72],[92,230,87],[552,548,531],[374,371,110],[287,192,587],[519,523,470],[168,175,158],[57,175,168],[152,198,147],[515,519,470],[323,535,543],[562,192,594],[293,594,192],[201,72,224],[34,35,181],[7,33,181],[595,124,40],[87,230,80],[355,351,510],[34,181,33],[594,293,590],[292,590,293],[596,124,595],[224,80,230],[597,598,530],[291,591,590],[291,590,292],[553,550,357],[550,543,357],[92,96,473],[501,154,499],[96,100,473],[263,348,100],[260,481,348],[360,355,514],[194,553,357],[462,464,523],[464,470,523],[589,501,588],[174,542,591],[507,453,504],[245,83,251],[174,591,291],[167,179,56],[496,154,237],[74,73,265],[265,256,74],[512,476,507],[169,536,174],[592,593,154],[174,536,542],[65,204,68],[117,362,77],[134,274,73],[362,199,599],[68,204,71],[169,252,536],[580,536,252],[274,134,281],[77,362,600],[600,362,599],[71,225,75],[265,73,274],[599,199,115],[2,281,134],[525,163,162],[525,162,528],[75,5,86],[86,5,89],[528,162,165],[528,165,533],[89,6,377],[533,165,172],[533,172,540],[532,124,530],[144,308,1],[540,172,178],[540,178,547],[547,178,555],[184,555,178],[122,415,52],[186,557,555],[186,555,184],[52,159,122],[191,561,557],[191,557,186],[197,564,561],[197,561,191],[203,565,564],[203,564,197],[496,499,154],[523,527,462],[527,530,462],[596,597,530],[598,462,530],[124,596,530],[124,532,537],[379,124,325],[537,325,124],[159,196,132],[207,567,565],[207,565,203],[136,132,196],[138,136,196],[218,570,567],[218,567,207],[472,515,470],[476,515,472],[453,507,450],[450,507,476],[504,453,501],[515,476,512],[227,574,570],[227,570,218],[146,138,196],[154,501,589],[592,154,589],[235,576,574],[235,574,227],[239,577,576],[239,576,235],[156,179,167],[247,578,577],[247,577,239],[126,122,159],[126,159,132],[185,286,199],[578,247,163],[578,163,525],[546,199,286],[566,568,206],[204,65,179],[9,382,6],[556,559,275],[344,275,559],[563,344,559],[151,196,156],[55,556,275],[509,352,9],[6,89,5],[225,71,204],[60,179,65],[305,344,563],[56,179,60],[179,156,196],[151,146,196],[5,75,225],[551,199,546],[568,569,206],[205,206,569],[572,42,318],[318,205,569],[316,318,42],[569,572,318],[311,316,42]]};
+  const XGV_PROP = {"v":[[0.66,0.52,-2.51],[-0.5,-0.52,-7.44],[-0.36,0.16,0.95],[-0.36,-0.69,-7.44],[0.36,0.16,-7.44],[0.21,0.33,-7.44],[0.72,0.33,-0.72],[-0.36,0.16,7.44],[-0.22,0.33,7.44],[0.5,-0.52,7.44],[0.36,-0.69,7.44],[0.72,-0.52,-0.72],[-0.22,0.33,1.02],[-0.22,-0.52,-0.83],[-0.22,-0.52,-0.79],[-0.22,-0.52,-0.61],[-0.22,-0.52,-0.51],[-0.56,0.33,0.85],[-0.0,0.33,1.02],[-0.2,0.33,1.0],[-0.22,0.33,0.99],[1.01,-0.52,0.0],[0.99,-0.52,-0.2],[0.94,-0.52,-0.39],[-0.39,0.33,0.94],[-0.52,0.69,2.51],[-0.5,-0.52,-0.51],[-0.5,-0.52,-0.83],[-0.58,-0.52,-0.83],[-0.72,-0.52,-0.72],[0.84,-0.52,-0.56],[-1.02,-0.52,0.0],[-0.84,-0.52,-0.56],[-0.94,-0.52,-0.39],[-1.0,-0.52,-0.2],[-0.2,0.31,1.0],[0.39,-0.52,-0.94],[0.56,-0.52,-0.84],[0.56,0.33,-0.84],[-0.36,-0.69,-0.51],[-0.66,0.52,2.51],[0.39,0.33,-0.94],[0.52,0.69,-2.51],[-0.56,0.33,-0.84],[-0.39,0.33,-0.94],[-0.2,0.33,-1.0],[-0.0,-0.26,1.02],[-0.0,0.33,-1.01],[-0.2,-0.03,1.0],[-0.2,-0.52,1.0],[0.56,-0.52,0.85],[-0.0,-0.52,1.02],[0.5,-0.52,0.88],[0.39,-0.38,0.94],[0.39,0.33,0.94],[0.56,0.33,0.85],[0.21,0.33,-1.01],[-0.22,-0.52,-0.99],[0.21,0.33,-0.99],[-0.0,0.08,1.02],[-0.5,-0.52,-0.88],[0.2,-0.16,1.0],[0.2,0.31,-1.0],[-0.56,-0.52,-0.84],[-0.39,-0.52,0.94],[-0.0,-0.52,-1.01],[0.29,0.08,-0.97],[-0.36,0.16,1.02],[0.2,0.33,-1.0],[-0.2,-0.52,-1.0],[0.21,-0.52,0.99],[0.2,-0.5,1.0],[0.2,-0.03,-1.0],[0.36,0.16,-0.95],[-0.0,0.08,-1.01],[0.2,0.33,1.0],[-0.2,-0.16,-1.0],[0.2,-0.52,1.0],[-0.0,-0.26,-1.01],[-0.11,-0.39,-1.0],[-0.2,-0.5,-1.0],[0.2,-0.52,-1.0],[-0.56,-0.52,0.85],[-0.39,-0.38,-0.94],[0.36,0.16,-1.01],[1.01,0.33,0.0],[0.99,0.33,0.2],[0.94,0.33,0.39],[0.84,0.33,0.57],[-0.72,0.33,0.72],[0.99,-0.52,0.2],[0.94,-0.52,0.39],[-0.72,-0.52,0.72],[0.84,-0.52,0.57],[-0.84,0.33,0.57],[-0.94,0.33,0.39],[-1.0,0.33,0.2],[-1.02,0.33,0.0],[0.72,0.33,0.72],[-0.72,0.33,-0.72],[-0.84,-0.52,0.57],[0.72,-0.52,0.72],[0.21,-0.52,0.51],[-0.94,-0.52,0.39],[-1.0,-0.52,0.2],[0.5,-0.52,0.51],[-1.0,0.33,-0.2],[0.36,-0.69,0.51],[-0.94,0.33,-0.39],[-0.84,0.33,-0.56],[0.84,0.33,-0.56],[0.94,0.33,-0.39],[0.99,0.33,-0.2]],"f":[[4,5,3],[1,3,5],[9,10,8],[7,8,10],[87,88,58],[6,11,30],[14,15,81],[11,37,16],[25,7,40],[8,7,25],[17,89,24],[27,28,26],[28,29,26],[37,36,16],[29,32,26],[32,33,26],[33,34,26],[31,26,34],[26,104,16],[59,61,25],[8,25,9],[41,37,38],[36,37,41],[40,7,67],[39,15,14],[39,16,15],[18,35,19],[17,24,82],[13,39,14],[20,35,12],[26,39,27],[67,2,20],[67,20,12],[26,16,39],[0,42,4],[35,20,19],[47,20,45],[48,10,46],[2,67,48],[2,24,20],[15,16,36],[30,16,23],[11,16,30],[49,48,46],[49,46,51],[64,82,24],[13,57,39],[3,39,57],[54,55,53],[52,53,55],[50,52,55],[62,74,56],[39,3,60],[1,60,3],[27,39,60],[12,25,40],[53,9,61],[58,62,56],[27,60,63],[27,63,28],[2,48,64],[24,2,64],[49,64,48],[58,41,87],[57,13,69],[65,69,13],[66,0,72],[70,71,10],[46,10,71],[12,40,67],[75,54,61],[53,61,54],[77,71,70],[3,0,4],[67,10,48],[7,10,67],[76,83,1],[58,56,84],[0,79,78],[42,84,56],[68,62,58],[1,5,42],[18,75,59],[61,59,75],[57,80,3],[0,3,79],[80,79,3],[18,59,35],[81,36,72],[66,72,36],[41,73,36],[46,71,51],[77,51,71],[45,76,74],[45,74,47],[66,36,73],[41,38,87],[6,87,38],[70,102,77],[74,76,42],[69,65,80],[79,80,65],[78,79,65],[58,73,41],[102,16,64],[64,49,102],[77,102,51],[51,102,49],[60,1,83],[75,18,58],[18,19,58],[95,96,20],[19,20,58],[47,68,20],[44,83,76],[44,76,45],[42,5,4],[107,10,52],[80,57,69],[85,86,87],[84,42,0],[43,63,60],[43,60,83],[43,83,44],[9,25,61],[52,9,53],[43,28,63],[47,74,62],[47,62,68],[85,21,90],[85,90,86],[89,94,20],[20,24,89],[65,81,78],[72,78,81],[90,91,87],[90,87,86],[56,74,42],[82,92,89],[17,82,89],[91,93,88],[91,88,87],[92,100,89],[81,15,36],[81,65,14],[13,14,65],[38,37,11],[38,11,6],[1,42,76],[95,20,94],[68,58,20],[98,55,58],[88,98,58],[6,110,87],[55,54,58],[54,75,58],[84,0,66],[78,72,0],[100,94,89],[96,97,20],[43,20,99],[43,44,20],[44,45,20],[88,93,101],[88,101,98],[73,84,66],[73,58,84],[101,50,55],[101,55,98],[105,91,16],[102,105,16],[100,103,95],[100,95,94],[21,16,90],[90,16,91],[103,104,96],[103,96,95],[99,29,28],[99,28,43],[104,31,97],[104,97,96],[101,93,105],[91,105,93],[50,101,105],[23,16,22],[52,50,105],[22,16,21],[102,70,107],[70,10,107],[108,20,106],[109,20,108],[99,20,109],[97,106,20],[9,52,10],[105,107,52],[105,102,107],[29,99,32],[109,32,99],[82,64,16],[92,16,100],[92,82,16],[35,59,12],[25,12,59],[108,33,32],[108,32,109],[106,34,33],[106,33,108],[31,104,26],[103,16,104],[100,16,103],[97,31,34],[97,34,106],[111,87,110],[112,87,111],[85,87,112],[112,22,21],[112,21,85],[111,23,22],[111,22,112],[110,30,23],[110,23,111],[6,30,110]]};
+  let propAngles = [0, 0, 0, 0, 0]; // FL, FR, RL, RR, FWD
+  let lastPropAnimTime = performance.now();
+
+  function render3DView() {
+    const w = canvas3D.width;
+    const h = canvas3D.height;
+    if (w === 0 || h === 0) return;
+
+    ctx3D.clearRect(0, 0, w, h);
+
+    const groundY = -25;
+    const shiftX = currentAttitude.posX || 0;
+    const shiftZ = currentAttitude.posZ || 0;
+
+    // 1. Dynamic Moving Ground Grid translating with Drone X-Y Speed
+    // Minor lines every 25mm (2.5cm), Major lines every 100mm (10cm)
+    const gridStep = 25;
+    const firstGz = Math.floor((-350 + shiftZ) / gridStep) * gridStep;
+    const lastGz = Math.ceil((350 + shiftZ) / gridStep) * gridStep;
+
+    for (let gz = firstGz; gz <= lastGz; gz += gridStep) {
+      const relZ = gz - shiftZ;
+      const isOrigin = (gz === 0);
+      const isMajor = (gz % 100 === 0);
+
+      ctx3D.strokeStyle = isOrigin
+        ? 'rgba(88, 166, 255, 0.55)' // World origin Z=0 axis line
+        : (isMajor ? 'rgba(88, 166, 255, 0.22)' : 'rgba(88, 166, 255, 0.08)');
+      ctx3D.lineWidth = isOrigin ? 2 : (isMajor ? 1.5 : 1);
+
+      const p1 = projectPoint(-320, groundY, relZ, w, h);
+      const p2 = projectPoint(320, groundY, relZ, w, h);
+      if (p1 && p2) {
+        ctx3D.beginPath();
+        ctx3D.moveTo(p1.x, p1.y);
+        ctx3D.lineTo(p2.x, p2.y);
+        ctx3D.stroke();
+      }
+    }
+
+    const firstGx = Math.floor((-350 + shiftX) / gridStep) * gridStep;
+    const lastGx = Math.ceil((350 + shiftX) / gridStep) * gridStep;
+
+    for (let gx = firstGx; gx <= lastGx; gx += gridStep) {
+      const relX = gx - shiftX;
+      const isOrigin = (gx === 0);
+      const isMajor = (gx % 100 === 0);
+
+      ctx3D.strokeStyle = isOrigin
+        ? 'rgba(57, 197, 187, 0.60)' // World origin X=0 axis line (forward heading vector)
+        : (isMajor ? 'rgba(88, 166, 255, 0.22)' : 'rgba(88, 166, 255, 0.08)');
+      ctx3D.lineWidth = isOrigin ? 2 : (isMajor ? 1.5 : 1);
+
+      const p1 = projectPoint(relX, groundY, -320, w, h);
+      const p2 = projectPoint(relX, groundY, 320, w, h);
+      if (p1 && p2) {
+        ctx3D.beginPath();
+        ctx3D.moveTo(p1.x, p1.y);
+        ctx3D.lineTo(p2.x, p2.y);
+        ctx3D.stroke();
+      }
+    }
+
+    // 1b. Takeoff Origin Pad on Ground (at world 0, 0)
+    const relHomeX = 0 - shiftX;
+    const relHomeZ = 0 - shiftZ;
+    if (Math.hypot(relHomeX, relHomeZ) < 550) {
+      const homeP = projectPoint(relHomeX, groundY + 0.2, relHomeZ, w, h);
+      if (homeP) {
+        ctx3D.save();
+        ctx3D.beginPath();
+        ctx3D.arc(homeP.x, homeP.y, 22 * homeP.scale, 0, Math.PI * 2);
+        ctx3D.strokeStyle = 'rgba(88, 166, 255, 0.6)';
+        ctx3D.lineWidth = 2 * homeP.scale;
+        ctx3D.stroke();
+
+        ctx3D.beginPath();
+        ctx3D.arc(homeP.x, homeP.y, 14 * homeP.scale, 0, Math.PI * 2);
+        ctx3D.fillStyle = 'rgba(18, 24, 32, 0.7)';
+        ctx3D.fill();
+        ctx3D.strokeStyle = '#58a6ff';
+        ctx3D.lineWidth = 1 * homeP.scale;
+        ctx3D.stroke();
+
+        ctx3D.fillStyle = '#58a6ff';
+        ctx3D.font = `bold ${Math.max(9, Math.round(11 * homeP.scale))}px monospace`;
+        ctx3D.textAlign = 'center';
+        ctx3D.textBaseline = 'middle';
+        ctx3D.fillText('H', homeP.x, homeP.y);
+
+        ctx3D.font = '9px monospace';
+        ctx3D.fillStyle = 'rgba(140, 155, 175, 0.8)';
+        ctx3D.fillText('TAKEOFF (0,0)', homeP.x, homeP.y + 20 * homeP.scale);
+        ctx3D.restore();
+      }
+    }
+
+    // 1c. Flight Ground Breadcrumb Trail
+    if (decodedFrames.length > 1) {
+      ctx3D.save();
+      ctx3D.strokeStyle = 'rgba(57, 197, 187, 0.55)';
+      ctx3D.lineWidth = 2;
+      ctx3D.beginPath();
+      let trailStarted = false;
+      const step = Math.max(1, Math.floor(decodedFrames.length / 300));
+      for (let i = 0; i < decodedFrames.length; i += step) {
+        if (decodedFrames[i].offsetMs > currentPlaybackOffset) break;
+        const ptX = (decodedFrames[i].posX || 0) - shiftX;
+        const ptZ = (decodedFrames[i].posZ || 0) - shiftZ;
+        if (Math.hypot(ptX, ptZ) < 550) {
+          const pt = projectPoint(ptX, groundY + 0.3, ptZ, w, h);
+          if (pt) {
+            if (!trailStarted) {
+              ctx3D.moveTo(pt.x, pt.y);
+              trailStarted = true;
+            } else {
+              ctx3D.lineTo(pt.x, pt.y);
+            }
+          }
+        }
+      }
+      ctx3D.stroke();
+      ctx3D.restore();
+    }
+
+    // 2. Altitude Scaling calibrated for 1cm (10mm) Nominal Flight Altitude
+    const skidHeight = 6;
+    const altMm = currentAttitude.altMm || 0;
+    // Piecewise scale: 0-30mm ground-effect zone has 1.8px/mm resolution (10mm = 18px clearance)
+    let hoverPx = 0;
+    if (altMm > 0) {
+      if (altMm <= 30) {
+        hoverPx = altMm * 1.8;
+      } else {
+        hoverPx = 54 + Math.min(65, (altMm - 30) * 0.4);
+      }
+    }
+    const liftY = groundY + skidHeight + hoverPx;
+
+    const p = currentAttitude.pitch;
+    const r = currentAttitude.roll;
+    const y = currentAttitude.yaw;
+
+    // 3. Dynamic Ground Contact Shadow (Soft realistic penumbra gradient on floor)
+    const shadowP = projectPoint(0, groundY + 0.3, 0, w, h);
+    if (shadowP) {
+      const isLanded = (altMm === 0);
+      ctx3D.save();
+      ctx3D.translate(shadowP.x, shadowP.y);
+      const aspect = Math.max(0.35, Math.abs(Math.sin(camElev)));
+      ctx3D.scale(1, aspect);
+
+      const shadowRadius = (isLanded ? 34 : Math.min(48, 36 + altMm * 0.15)) * shadowP.scale;
+      const baseAlpha = isLanded ? 0.45 : Math.max(0.08, 0.35 - hoverPx / 180);
+      const grad = ctx3D.createRadialGradient(0, 0, 0, 0, 0, shadowRadius);
+      grad.addColorStop(0, `rgba(0, 0, 0, ${baseAlpha})`);
+      grad.addColorStop(0.45, `rgba(0, 0, 0, ${baseAlpha * 0.45})`);
+      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+
+      ctx3D.beginPath();
+      ctx3D.arc(0, 0, shadowRadius, 0, Math.PI * 2);
+      ctx3D.fillStyle = grad;
+      ctx3D.fill();
+      ctx3D.restore();
+    }
+
+    // 4. Downward ToF Rangefinder (VL6180X) & Optical Flow Ranging Beam
+    const sensorWorld = transformDroneVertex(0, -3, 0, p, r, y, liftY);
+    const sensorP = projectPoint(sensorWorld.x, sensorWorld.y, sensorWorld.z, w, h);
+    const groundP = projectPoint(0, groundY, 0, w, h);
+
+    if (sensorP && groundP && altMm > 0) {
+      // Dashed laser ToF beam from belly sensor down to ground
+      ctx3D.save();
+      ctx3D.strokeStyle = 'rgba(57, 197, 187, 0.65)';
+      ctx3D.lineWidth = 1.5;
+      ctx3D.setLineDash([3, 3]);
+      ctx3D.beginPath();
+      ctx3D.moveTo(sensorP.x, sensorP.y);
+      ctx3D.lineTo(groundP.x, groundP.y);
+      ctx3D.stroke();
+      ctx3D.setLineDash([]);
+
+      // Ground laser spot ring
+      ctx3D.beginPath();
+      ctx3D.arc(groundP.x, groundP.y, 6 * groundP.scale, 0, Math.PI * 2);
+      ctx3D.strokeStyle = 'rgba(57, 197, 187, 0.8)';
+      ctx3D.lineWidth = 1.5;
+      ctx3D.stroke();
+
+      // On-canvas 3D Altitude Callout Badge
+      const midX = (sensorP.x + groundP.x) / 2 + 16 * groundP.scale;
+      const midY = (sensorP.y + groundP.y) / 2;
+      ctx3D.font = `${Math.max(10, Math.round(11 * groundP.scale))}px monospace`;
+      const altText = altMm < 30 ? `${altMm} mm` : `${(altMm / 10).toFixed(1)} cm`;
+      const badgeText = (altMm >= 8 && altMm <= 12) ? `${altText} (1cm hover)` : altText;
+      const metrics = ctx3D.measureText(badgeText);
+
+      ctx3D.fillStyle = 'rgba(18, 24, 32, 0.85)';
+      ctx3D.strokeStyle = 'rgba(57, 197, 187, 0.6)';
+      ctx3D.lineWidth = 1;
+      ctx3D.beginPath();
+      ctx3D.roundRect(midX - 4, midY - 10, metrics.width + 8, 16, 3);
+      ctx3D.fill();
+      ctx3D.stroke();
+
+      ctx3D.fillStyle = '#39c5bb';
+      ctx3D.fillText(badgeText, midX, midY + 2);
+      ctx3D.restore();
+    } else if (groundP && altMm === 0) {
+      // Landed indicator on ground
+      ctx3D.save();
+      ctx3D.font = '10px monospace';
+      ctx3D.fillStyle = 'rgba(140, 155, 175, 0.7)';
+      ctx3D.fillText('LANDED (0 mm)', groundP.x + 20 * groundP.scale, groundP.y + 3);
+      ctx3D.restore();
+    }
+
+    // 5. 3D CAD Hovercraft Model Rendering & Responsive Propellers
+    const nowTime = performance.now();
+    const dt = Math.min((nowTime - lastPropAnimTime) / 1000, 0.1);
+    lastPropAnimTime = nowTime;
+
+    const isFlying = (currentAttitude.altMm || 0) > 2 || Math.abs(currentAttitude.speedFwd || 0) > 20;
+    const baseIdleDeg = isFlying ? 720 : 180; // ~2 Hz idle
+    const maxRpmDeg = 8640;                  // Up to 24 Hz max (8640 deg/s)
+
+    const effFl = currentAttitude.motorFl || 0;
+    const effFr = currentAttitude.motorFr || 0;
+    const effRl = currentAttitude.motorRl || 0;
+    const effRr = currentAttitude.motorRr || 0;
+    const fwdEff = (currentAttitude.motorThrust || 0) > 0
+      ? currentAttitude.motorThrust
+      : Math.min(1, Math.abs(currentAttitude.speedFwd || 0) / 400);
+
+    if (!window.propSpeeds) window.propSpeeds = [0, 0, 0, 0, 0];
+    const targetSpeeds = [
+      baseIdleDeg + effFl * maxRpmDeg,
+      baseIdleDeg + effFr * maxRpmDeg,
+      baseIdleDeg + effRl * maxRpmDeg,
+      baseIdleDeg + effRr * maxRpmDeg,
+      (isFlying ? baseIdleDeg * 0.5 : 0) + fwdEff * maxRpmDeg * 1.2
+    ];
+    for (let i = 0; i < 5; i++) {
+      const tau = targetSpeeds[i] > window.propSpeeds[i] ? 0.12 : 0.38;
+      const alpha = Math.min(1, dt / tau);
+      window.propSpeeds[i] += (targetSpeeds[i] - window.propSpeeds[i]) * alpha;
+    }
+
+    // Motor directions: FL CCW (+), FR CW (-), RL CW (-), RR CCW (+), FWD CCW (+)
+    propAngles[0] = (propAngles[0] + window.propSpeeds[0] * dt) % 360;
+    propAngles[1] = (propAngles[1] - window.propSpeeds[1] * dt) % 360;
+    propAngles[2] = (propAngles[2] - window.propSpeeds[2] * dt) % 360;
+    propAngles[3] = (propAngles[3] + window.propSpeeds[3] * dt) % 360;
+    propAngles[4] = (propAngles[4] + window.propSpeeds[4] * dt) % 360;
+
+    // Transform and Project Hull Vertices
+    const worldHullVerts = new Array(XGV_HULL.v.length);
+    const projHullVerts = new Array(XGV_HULL.v.length);
+    for (let i = 0; i < XGV_HULL.v.length; i++) {
+      const v = XGV_HULL.v[i];
+      const wv = transformDroneVertex(v[0], v[1], v[2], p, r, y, liftY);
+      worldHullVerts[i] = wv;
+      projHullVerts[i] = projectPoint(wv.x, wv.y, wv.z, w, h);
+    }
+
+    // Directional light vector in world space
+    const lx = 0.35, ly = 0.85, lz = 0.38;
+    const lLen = Math.hypot(lx, ly, lz);
+    const nlx = lx / lLen, nly = ly / lLen, nlz = lz / lLen;
+
+    const facesToDraw = [];
+    for (let i = 0; i < XGV_HULL.f.length; i++) {
+      const f = XGV_HULL.f[i];
+      const p0 = projHullVerts[f[0]];
+      const p1 = projHullVerts[f[1]];
+      const p2 = projHullVerts[f[2]];
+      if (!p0 || !p1 || !p2) continue;
+
+      // Backface culling via 2D winding (CAD model exterior faces have cross2D < 0)
+      const cross2D = (p1.x - p0.x) * (p2.y - p0.y) - (p1.y - p0.y) * (p2.x - p0.x);
+      if (cross2D >= 0) continue;
+
+      // World normal for directional lighting (outward normal B x A)
+      const w0 = worldHullVerts[f[0]], w1 = worldHullVerts[f[1]], w2 = worldHullVerts[f[2]];
+      const ax = w1.x - w0.x, ay = w1.y - w0.y, az = w1.z - w0.z;
+      const bx = w2.x - w0.x, by = w2.y - w0.y, bz = w2.z - w0.z;
+      let nx = by * az - bz * ay;
+      let ny = bz * ax - bx * az;
+      let nz = bx * ay - by * ax;
+      const nLen = Math.hypot(nx, ny, nz) || 1;
+      nx /= nLen; ny /= nLen; nz /= nLen;
+
+      const diff = Math.max(0, nx * nlx + ny * nly + nz * nlz);
+      const brightness = 0.45 + 0.55 * diff;
+      const depth = (p0.depth + p1.depth + p2.depth) / 3;
+      facesToDraw.push({ p0, p1, p2, brightness, depth });
+    }
+
+    // Depth sort faces
+    facesToDraw.sort((a, b) => b.depth - a.depth);
+
+    for (let i = 0; i < facesToDraw.length; i++) {
+      const f = facesToDraw[i];
+      const b = f.brightness;
+      const val = Math.min(255, Math.floor(250 * b));
+      ctx3D.fillStyle = `rgb(${val},${val},${val})`;
+      ctx3D.strokeStyle = `rgb(${val},${val},${val})`;
+      ctx3D.lineWidth = 0.5;
+      ctx3D.beginPath();
+      ctx3D.moveTo(f.p0.x, f.p0.y);
+      ctx3D.lineTo(f.p1.x, f.p1.y);
+      ctx3D.lineTo(f.p2.x, f.p2.y);
+      ctx3D.closePath();
+      ctx3D.fill();
+      ctx3D.stroke();
+    }
+
+    // Motor Hub Positions in vehicle body space
+    const motorPos = [
+      { x: -9.82,  y: -6.25, z:  23.81 }, // FL
+      { x:  9.82,  y: -6.25, z:  23.81 }, // FR
+      { x: -11.61, y: -6.25, z: -25.60 }, // RL
+      { x:  11.61, y: -6.25, z: -25.60 }, // RR
+      { x:   0.00, y:   2.38, z: -20.83 }  // FWD
+    ];
+
+    // Draw 4 Lift Quad Propellers
+    for (let m = 0; m < 4; m++) {
+      const mp = motorPos[m];
+      const angRad = propAngles[m] * Math.PI / 180;
+      const cosM = Math.cos(angRad), sinM = Math.sin(angRad);
+
+      const hubWorld = transformDroneVertex(mp.x, mp.y, mp.z, p, r, y, liftY);
+      const hubProj = projectPoint(hubWorld.x, hubWorld.y, hubWorld.z, w, h);
+      if (hubProj) {
+        ctx3D.beginPath();
+        ctx3D.arc(hubProj.x, hubProj.y, 7.5 * hubProj.scale, 0, Math.PI * 2);
+        ctx3D.fillStyle = 'rgba(0, 255, 102, 0.22)';
+        ctx3D.fill();
+        ctx3D.strokeStyle = 'rgba(0, 255, 102, 0.85)';
+        ctx3D.lineWidth = 1.2 * hubProj.scale;
+        ctx3D.stroke();
+      }
+
+      const isMirrored = (m === 1 || m === 2);
+      ctx3D.fillStyle = '#00ff66';
+      ctx3D.strokeStyle = '#00cc55';
+      ctx3D.lineWidth = 0.5;
+      for (let fIdx = 0; fIdx < XGV_PROP.f.length; fIdx++) {
+        const f = XGV_PROP.f[fIdx];
+        const getProj = (vIdx) => {
+          const pv = XGV_PROP.v[vIdx];
+          const px = isMirrored ? -pv[0] : pv[0];
+          const rx = px * cosM - pv[2] * sinM;
+          const ry = pv[1];
+          const rz = px * sinM + pv[2] * cosM;
+          const wv = transformDroneVertex(rx + mp.x, ry + mp.y, rz + mp.z, p, r, y, liftY);
+          return projectPoint(wv.x, wv.y, wv.z, w, h);
+        };
+        const pp0 = getProj(f[0]), pp1 = getProj(f[1]), pp2 = getProj(f[2]);
+        if (!pp0 || !pp1 || !pp2) continue;
+        const c2d = (pp1.x - pp0.x) * (pp2.y - pp0.y) - (pp1.y - pp0.y) * (pp2.x - pp0.x);
+        if (c2d <= 0) continue;
+        ctx3D.beginPath();
+        ctx3D.moveTo(pp0.x, pp0.y);
+        ctx3D.lineTo(pp1.x, pp1.y);
+        ctx3D.lineTo(pp2.x, pp2.y);
+        ctx3D.closePath();
+        ctx3D.fill();
+        ctx3D.stroke();
+      }
+    }
+
+    // Draw Forward Thruster (Pusher Propeller at Rear - Black Carbon)
+    const fwdMp = motorPos[4];
+    const fwdAngRad = propAngles[4] * Math.PI / 180;
+    const cosF = Math.cos(fwdAngRad), sinF = Math.sin(fwdAngRad);
+    const fwdScale = 0.48;
+
+    const fwdHubWorld = transformDroneVertex(fwdMp.x, fwdMp.y, fwdMp.z, p, r, y, liftY);
+    const fwdHubProj = projectPoint(fwdHubWorld.x, fwdHubWorld.y, fwdHubWorld.z, w, h);
+    if (fwdHubProj) {
+      ctx3D.beginPath();
+      ctx3D.arc(fwdHubProj.x, fwdHubProj.y, (7.5 * fwdScale) * fwdHubProj.scale, 0, Math.PI * 2);
+      ctx3D.fillStyle = 'rgba(20, 24, 30, 0.4)';
+      ctx3D.fill();
+      ctx3D.strokeStyle = 'rgba(60, 68, 80, 0.85)';
+      ctx3D.lineWidth = 1.2 * fwdHubProj.scale;
+      ctx3D.stroke();
+    }
+
+    ctx3D.fillStyle = '#1c2026';
+    ctx3D.strokeStyle = '#38404d';
+    ctx3D.lineWidth = 0.5;
+    for (let fIdx = 0; fIdx < XGV_PROP.f.length; fIdx++) {
+      const f = XGV_PROP.f[fIdx];
+      const getProj = (vIdx) => {
+        const pv = XGV_PROP.v[vIdx];
+        const sx = pv[0] * fwdScale, sy = pv[1] * fwdScale, sz = pv[2] * fwdScale;
+        const hx = sx, hy = -sz, hz = sy;
+        const rx = hx * cosF - hy * sinF;
+        const ry = hx * sinF + hy * cosF;
+        const rz = hz;
+        const wv = transformDroneVertex(rx + fwdMp.x, ry + fwdMp.y, rz + fwdMp.z, p, r, y, liftY);
+        return projectPoint(wv.x, wv.y, wv.z, w, h);
+      };
+      const pp0 = getProj(f[0]), pp1 = getProj(f[1]), pp2 = getProj(f[2]);
+      if (!pp0 || !pp1 || !pp2) continue;
+      const c2d = (pp1.x - pp0.x) * (pp2.y - pp0.y) - (pp1.y - pp0.y) * (pp2.x - pp0.x);
+      if (c2d <= 0) continue;
+      ctx3D.beginPath();
+      ctx3D.moveTo(pp0.x, pp0.y);
+      ctx3D.lineTo(pp1.x, pp1.y);
+      ctx3D.lineTo(pp2.x, pp2.y);
+      ctx3D.closePath();
+      ctx3D.fill();
+      ctx3D.stroke();
+    }
+  }
+
+  // --- Artificial Horizon HUD Drawing ---
+  let showCenterHud = false;
+  function toggleHudCenter() {
+    showCenterHud = !showCenterHud;
+    const wrap = document.getElementById('hud-center-wrap');
+    if (wrap) wrap.style.display = showCenterHud ? 'flex' : 'none';
+    const btn = document.getElementById('btn-hud-toggle');
+    if (btn) {
+      btn.textContent = showCenterHud ? 'Sight: On' : 'Sight: Off';
+      btn.classList.toggle('active', showCenterHud);
+    }
+    if (showCenterHud) renderHorizonHUD();
+  }
+
+  function renderHorizonHUD() {
+    if (!showCenterHud) return;
+    hCtx.clearRect(0, 0, 220, 220);
+    const cx = 110;
+    const cy = 110;
+    const r = currentAttitude.roll * Math.PI / 180;
+    const p = currentAttitude.pitch;
+
+    hCtx.save();
+    hCtx.translate(cx, cy);
+
+    // Fixed Aircraft Reticle with Center Clearance (wings clear the drone)
+    hCtx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
+    hCtx.lineWidth = 1.5;
+    hCtx.beginPath();
+    // Left wing
+    hCtx.moveTo(-40, 0); hCtx.lineTo(-14, 0); hCtx.lineTo(-8, 5);
+    // Right wing
+    hCtx.moveTo(40, 0); hCtx.lineTo(14, 0); hCtx.lineTo(8, 5);
+    // Center dot
+    hCtx.moveTo(-1, 0); hCtx.lineTo(1, 0);
+    hCtx.stroke();
+
+    // Rotating Pitch Ladder with Center Clearance
+    hCtx.rotate(-r);
+    const pitchOffsetPx = (p / 20) * 35; // 20 deg = 35 px
+
+    hCtx.lineWidth = 1.2;
+    for (let deg = -40; deg <= 40; deg += 10) {
+      const lineY = pitchOffsetPx - (deg / 20) * 35;
+      const lineW = (deg % 20 === 0) ? 32 : 18;
+      hCtx.strokeStyle = deg === 0
+        ? 'rgba(57, 197, 187, 0.7)'
+        : (deg > 0 ? 'rgba(88, 166, 255, 0.5)' : 'rgba(248, 81, 73, 0.5)');
+
+      // Draw with center gap (-12 to +12)
+      hCtx.beginPath();
+      hCtx.moveTo(-lineW, lineY);
+      hCtx.lineTo(-12, lineY);
+      hCtx.moveTo(12, lineY);
+      hCtx.lineTo(lineW, lineY);
+      hCtx.stroke();
+    }
+
+    hCtx.restore();
+  }
+
+  // --- Surface Decoders (Structured without NaNs) ---
+  function parseCommandSurface(bytes) {
+    if (bytes.length < 8) return [];
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const accel = view.getUint16(0, true);
+    const brake = view.getUint16(2, true);
+    const steer = view.getInt16(4, true);
+    const connQ = bytes[6];
+    const combo = bytes[7];
+
+    const operatorNames = ['NoOperator', 'Manual', 'Autonomous', 'Failsafe'];
+    const op = operatorNames[combo & 0x03] || 'Unknown';
+    const headlights = (combo & 0x10) ? 'On' : 'Off';
+    const bottomLights = (combo & 0x20) ? 'On' : 'Off';
+    const reqMode = ((combo >> 6) & 1) ? 'Garage' : 'Normal';
+
+    return [
+      { label: 'Accelerator', value: accel.toString() },
+      { label: 'Brake', value: brake.toString() },
+      { label: 'Steering', value: steer.toString() },
+      { label: 'Operator', value: op },
+      { label: 'Headlights', value: headlights },
+      { label: 'Bottom Lights', value: bottomLights },
+      { label: 'Requested Mode', value: reqMode },
+      { label: 'Conn Quality', value: connQ.toString() }
+    ];
+  }
+
+  function parseDashboardSurface(bytes) {
+    if (bytes.length < 24) return { fields: [], telemetry: null };
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+
+    const byte0 = bytes[0];
+    const battChargeLevel = Math.round(((byte0 >> 4) & 0x0F) * 100 / 15);
+    const flowQuality = Math.round((byte0 & 0x0F) * 255 / 15);
+    const altGround = bytes[7];
+
+    const motorFl = (bytes[4] & 0x0F) / 15;
+    const motorFr = ((bytes[5] >> 4) & 0x0F) / 15;
+    const motorRl = (bytes[5] & 0x0F) / 15;
+    const motorRr = ((bytes[6] >> 4) & 0x0F) / 15;
+    const motorThrust = (bytes[6] & 0x0F) / 15;
+
+    const rollRaw = view.getUint16(8, true);
+    const pitchRaw = view.getUint16(10, true);
+    const yawRaw = view.getUint16(12, true);
+    const speedFwd = view.getInt16(14, true);
+    const accelX = view.getInt16(16, true);
+    const accelY = view.getInt16(18, true);
+    const accelZ = view.getInt16(20, true);
+    const speedLat = view.getInt16(22, true);
+
+    const normRoll = (rollRaw * 360) / 65536;
+    const normPitch = (pitchRaw * 360) / 65536;
+    const normYaw = (yawRaw * 360) / 65536;
+
+    const rollDeg = normRoll > 180 ? normRoll - 360 : normRoll;
+    const pitchDeg = normPitch > 180 ? normPitch - 360 : normPitch;
+    const yawDeg = normYaw > 180 ? normYaw - 360 : normYaw;
+
+    const fields = [
+      { label: 'Roll', value: rollDeg.toFixed(1) + '°' },
+      { label: 'Pitch', value: pitchDeg.toFixed(1) + '°' },
+      { label: 'Yaw', value: yawDeg.toFixed(1) + '°' },
+      { label: 'Forward Speed', value: (speedFwd === -32768 ? '--' : speedFwd + ' mm/s') },
+      { label: 'Lateral Speed', value: (speedLat === -32768 ? '--' : speedLat + ' mm/s') },
+      { label: 'Ground Altitude', value: altGround + ' mm' },
+      { label: 'Flow Quality', value: 'Q: ' + flowQuality },
+      { label: 'Battery Charge', value: battChargeLevel + '%' },
+      { label: 'Accel X', value: (accelX / 1000).toFixed(2) + ' G' },
+      { label: 'Accel Y', value: (accelY / 1000).toFixed(2) + ' G' },
+      { label: 'Accel Z', value: (accelZ / 1000).toFixed(2) + ' G' }
+    ];
+
+    const telemetry = {
+      rollDeg,
+      pitchDeg,
+      yawDeg,
+      speedMmS: Math.round(Math.hypot(speedFwd === -32768 ? 0 : speedFwd, speedLat === -32768 ? 0 : speedLat)),
+      speedFwd: (speedFwd === -32768 ? 0 : speedFwd),
+      speedLat: (speedLat === -32768 ? 0 : speedLat),
+      speedValid: (speedFwd !== -32768 && speedLat !== -32768),
+      altMm: altGround,
+      accelXG: accelX / 1000,
+      accelYG: accelY / 1000,
+      flowQ: flowQuality,
+      battPct: battChargeLevel,
+      motorFl,
+      motorFr,
+      motorRl,
+      motorRr,
+      motorThrust
+    };
+
+    return { fields, telemetry };
+  }
+
+  function parseTelemetrySurface(bytes) {
+    if (bytes.length < 16) return { fields: [], telemetry: null };
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+
+    const uptimeMs = view.getUint32(0, true);
+    const overflows = view.getUint16(4, true);
+    const logCount = view.getUint16(6, true);
+    const cpuTemp = view.getUint16(8, true);
+    const imuTemp = view.getUint16(10, true);
+    const battMv = view.getUint16(12, true);
+    const stateOrdinal = bytes[14];
+
+    const states = ['Disarmed', 'Armed', 'AhrsStabilize', 'AltitudeHold', 'OpticalFlow', 'ReturnToHome', 'Failsafe'];
+    const compState = states[stateOrdinal] || 'State ' + stateOrdinal;
+
+    const cpuTempC = cpuTemp === 0 ? '--' : (((cpuTemp / 100) - 273.15).toFixed(1) + ' °C');
+    const imuTempC = imuTemp === 0 ? '--' : (((imuTemp / 100) - 273.15).toFixed(1) + ' °C');
+    const totalUptimeSec = Math.floor((overflows * 4294967296 + uptimeMs) / 1000);
+
+    const fields = [
+      { label: 'Uptime', value: totalUptimeSec + 's' },
+      { label: 'Battery Voltage', value: (battMv / 1000).toFixed(2) + ' V' },
+      { label: 'IMU Temp', value: imuTempC },
+      { label: 'CPU Temp', value: cpuTempC },
+      { label: 'Flight State', value: compState },
+      { label: 'Vehicle Logs', value: logCount.toString() }
+    ];
+
+    let majorMode = 'Normal';
+    if (bytes.length >= 24) {
+      const modeStates = bytes[16];
+      const modeIndicators = bytes[17];
+      const majorOrdinal = modeStates & 0x0F;
+      const majorStates = ['Normal', 'WaitingForGarage', 'EnteringGarage', 'Garage', 'ExitingGarage', 'GarageDenied'];
+      majorMode = majorStates[majorOrdinal] || ('State ' + majorOrdinal);
+      const landed = (modeIndicators & 1) !== 0;
+      const still = (modeIndicators & 2) !== 0;
+      fields.push({ label: 'Major State', value: majorMode });
+      fields.push({ label: 'Landed / Still', value: (landed ? 'Landed' : 'In Flight') + ' / ' + (still ? 'Still' : 'Moving') });
+    }
+
+    const telemetry = {
+      battMv: battMv,
+      imuTempC: imuTempC,
+      compState: compState,
+      majorMode: majorMode
+    };
+
+    return { fields, telemetry };
+  }
+
+  // --- Session Data & Playback Engine ---
+  let sessionData = null;
+  let decodedFrames = [];
+  let durationMs = 1000;
+  let currentPlaybackOffset = 0;
+  let isPlaying = false;
+  let playSpeed = 1.0;
+  let lastAnimTime = 0;
+  let surfaceDefMap = {};
+
+  function initSession(data) {
+    if (!data || !data.session) return;
+    sessionData = data;
+    const session = data.session;
+    const frames = data.frames || [];
+
+    let surfaceDefs = [];
+    try {
+      surfaceDefs = JSON.parse(session.surfaceDefinitionsJson || '[]');
+    } catch (e) {}
+
+    surfaceDefMap = {};
+    for (const def of surfaceDefs) {
+      surfaceDefMap[def.surfaceId] = def;
+    }
+
+    document.getElementById('session-badge').textContent = session.sessionId.substring(0, 16);
+    document.getElementById('meta-session-id').textContent = session.sessionId;
+    document.getElementById('meta-boot-id').textContent = session.bootId;
+    document.getElementById('meta-start-local').textContent = session.startLocalIso;
+    document.getElementById('meta-timezone').textContent = `${session.timezoneId} (UTC${session.timezoneOffsetMinutes >= 0 ? '+' : ''}${session.timezoneOffsetMinutes}m)`;
+    const maxFrameOffset = frames.length > 0 ? frames[frames.length - 1].offsetMs : 0;
+    durationMs = Math.max(session.durationMs || 0, maxFrameOffset, 1000);
+
+    document.getElementById('meta-duration').textContent = formatTime(durationMs);
+    document.getElementById('meta-frames').textContent = `${frames.length} (${session.surfaceCount || 0} surfaces, ${session.logCount || 0} logs)`;
+    if (data.visualizer) document.getElementById('meta-visualizer').textContent = data.visualizer;
+
+    document.getElementById('total-time').textContent = formatTime(durationMs);
+    document.getElementById('timeline').max = durationMs;
+
+    decodedFrames = frames.map(f => {
+      const bytes = base64ToBytes(f.payloadBase64);
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      let surfaceId = null;
+      let surfaceBytes = null;
+      let logRecord = null;
+      let parsedFields = [];
+      let parsedTelemetry = null;
+
+      if (f.type === 1) { // SURFACE
+        if (bytes.length >= 4) {
+          surfaceId = view.getInt32(0, true);
+          surfaceBytes = bytes.subarray(4);
+
+          if (surfaceId === 1) { // Command
+            parsedFields = parseCommandSurface(surfaceBytes);
+          } else if (surfaceId === 2) { // Dashboard
+            const res = parseDashboardSurface(surfaceBytes);
+            parsedFields = res.fields;
+            parsedTelemetry = res.telemetry;
+          } else if (surfaceId === 3) { // Telemetry
+            const res = parseTelemetrySurface(surfaceBytes);
+            parsedFields = res.fields;
+            parsedTelemetry = res.telemetry;
+          } else {
+            parsedFields = [];
+            for (let i = 0; i < surfaceBytes.length; i += 4) {
+              const chunk = Array.from(surfaceBytes.subarray(i, Math.min(i + 4, surfaceBytes.length)))
+                .map(b => b.toString(16).padStart(2, '0')).join(' ');
+              parsedFields.push({ label: 'byte_' + i, value: '0x' + chunk });
+            }
+          }
+        }
+      } else if (f.type === 2) { // LOG_RECORD
+        if (bytes.length >= 16) {
+          logRecord = {
+            tag: view.getUint32(0, true),
+            instance: view.getUint8(4),
+            type: view.getUint8(5),
+            code: view.getUint8(6),
+            value: view.getUint8(7),
+            uptime: view.getBigUint64(8, true)
+          };
+        }
+      }
+      return { offsetMs: f.offsetMs, type: f.type, typeName: f.typeName, surfaceId, surfaceBytes, logRecord, parsedFields, parsedTelemetry };
+    });
+
+    // Precompute integrated x-y translation trajectory across all frames from drone speeds
+    let trajX = 0;
+    let trajZ = 0;
+    let lastTimeMs = null;
+    let lastYawRad = 0;
+    let lastSpeedFwd = 0;
+    let lastSpeedLat = 0;
+
+    for (const f of decodedFrames) {
+      if (lastTimeMs !== null) {
+        const dtSec = Math.max(0, Math.min(0.5, (f.offsetMs - lastTimeMs) / 1000.0));
+        // Rotate body speeds (speedFwd along +Z, speedLat along +X) by yaw into world frame
+        const cosY = Math.cos(lastYawRad);
+        const sinY = Math.sin(lastYawRad);
+        const worldVx = lastSpeedLat * cosY + lastSpeedFwd * sinY;
+        const worldVz = -lastSpeedLat * sinY + lastSpeedFwd * cosY;
+
+        trajX += worldVx * dtSec;
+        trajZ += worldVz * dtSec;
+      }
+      f.posX = trajX;
+      f.posZ = trajZ;
+      f.speedFwd = lastSpeedFwd;
+      f.speedLat = lastSpeedLat;
+      lastTimeMs = f.offsetMs;
+
+      if (f.parsedTelemetry) {
+        if (f.parsedTelemetry.yawDeg !== undefined) {
+          lastYawRad = (f.parsedTelemetry.yawDeg || 0) * Math.PI / 180;
+        }
+        if (f.parsedTelemetry.speedFwd !== undefined) {
+          lastSpeedFwd = f.parsedTelemetry.speedFwd || 0;
+        }
+        if (f.parsedTelemetry.speedLat !== undefined) {
+          lastSpeedLat = f.parsedTelemetry.speedLat || 0;
+        }
+      }
+    }
+
+    surfaceCardElements = {};
+    lastRenderedLogCount = 0;
+    document.getElementById('surfaces-container').innerHTML = '';
+    document.getElementById('log-rows').innerHTML = '';
+
+    document.getElementById('drop-zone').style.display = 'none';
+    document.getElementById('main-content').style.display = 'flex';
+    resize3D();
+    updateStateTo(0);
+  }
+
+  let surfaceCardElements = {};
+  let lastRenderedLogCount = 0;
+
+  function updateStateTo(offsetMs) {
+    currentPlaybackOffset = offsetMs;
+    document.getElementById('timeline').value = offsetMs;
+    document.getElementById('current-time').textContent = formatTime(offsetMs);
+
+    const latestSurfaces = {};
+    const activeLogs = [];
+    let latestDashboard = null;
+    let latestTelemetry = null;
+
+    for (const f of decodedFrames) {
+      if (f.offsetMs > offsetMs) break;
+      if (f.surfaceId != null) {
+        latestSurfaces[f.surfaceId] = f;
+        if (f.surfaceId === 2 && f.parsedTelemetry) latestDashboard = f.parsedTelemetry;
+        if (f.surfaceId === 3 && f.parsedTelemetry) latestTelemetry = f.parsedTelemetry;
+      }
+      if (f.logRecord != null) {
+        activeLogs.push(f);
+      }
+    }
+
+    // Continuous position interpolation along integrated flight trajectory
+    let currentPosX = 0;
+    let currentPosZ = 0;
+    if (decodedFrames.length > 0) {
+      let prevF = decodedFrames[0];
+      let nextF = decodedFrames[decodedFrames.length - 1];
+      for (let i = 0; i < decodedFrames.length; i++) {
+        if (decodedFrames[i].offsetMs <= offsetMs) {
+          prevF = decodedFrames[i];
+        }
+        if (decodedFrames[i].offsetMs >= offsetMs) {
+          nextF = decodedFrames[i];
+          break;
+        }
+      }
+      if (prevF === nextF || nextF.offsetMs === prevF.offsetMs) {
+        currentPosX = prevF.posX || 0;
+        currentPosZ = prevF.posZ || 0;
+      } else {
+        const alpha = (offsetMs - prevF.offsetMs) / (nextF.offsetMs - prevF.offsetMs);
+        currentPosX = (prevF.posX || 0) + alpha * ((nextF.posX || 0) - (prevF.posX || 0));
+        currentPosZ = (prevF.posZ || 0) + alpha * ((nextF.posZ || 0) - (prevF.posZ || 0));
+      }
+    }
+    currentAttitude.posX = currentPosX;
+    currentAttitude.posZ = currentPosZ;
+
+    const posPill = document.getElementById('hud-pos-val');
+    if (posPill) {
+      posPill.textContent = `X: ${Math.round(currentPosX)} Z: ${Math.round(currentPosZ)} mm`;
+    }
+
+    if (latestDashboard) {
+      currentAttitude.pitch = latestDashboard.pitchDeg;
+      currentAttitude.roll = latestDashboard.rollDeg;
+      currentAttitude.yaw = latestDashboard.yawDeg;
+      currentAttitude.altMm = latestDashboard.altMm;
+      currentAttitude.speed = latestDashboard.speedMmS;
+      currentAttitude.speedFwd = latestDashboard.speedFwd;
+      currentAttitude.speedLat = latestDashboard.speedLat;
+      currentAttitude.accelX = latestDashboard.accelXG;
+      currentAttitude.accelY = latestDashboard.accelYG;
+      currentAttitude.flowQ = latestDashboard.flowQ;
+      currentAttitude.battPct = latestDashboard.battPct;
+      currentAttitude.motorFl = latestDashboard.motorFl || 0;
+      currentAttitude.motorFr = latestDashboard.motorFr || 0;
+      currentAttitude.motorRl = latestDashboard.motorRl || 0;
+      currentAttitude.motorRr = latestDashboard.motorRr || 0;
+      currentAttitude.motorThrust = latestDashboard.motorThrust || 0;
+
+      document.getElementById('hud-attitude-val').textContent =
+        `P: ${latestDashboard.pitchDeg.toFixed(1)}° R: ${latestDashboard.rollDeg.toFixed(1)}° Y: ${latestDashboard.yawDeg.toFixed(1)}°`;
+      document.getElementById('hud-speed-val').textContent = `${latestDashboard.speedMmS}`;
+      const fwd = latestDashboard.speedFwd || 0;
+      const lat = latestDashboard.speedLat || 0;
+      const speedLbl = document.getElementById('hud-speed-lbl');
+      if (speedLbl) speedLbl.textContent = `Fwd ${fwd >= 0 ? '+' : ''}${fwd} | Lat ${lat >= 0 ? '+' : ''}${lat}`;
+
+      const altVal = latestDashboard.altMm;
+      document.getElementById('hud-alt-val').textContent = altVal === 10
+        ? '10 mm (1cm)'
+        : (altVal < 30 ? `${altVal} mm` : `${(altVal / 10).toFixed(1)} cm`);
+      document.getElementById('hud-accel-val').textContent = `${latestDashboard.accelXG.toFixed(1)}G`;
+      document.getElementById('hud-flow-val').textContent = `Q: ${latestDashboard.flowQ}`;
+      document.getElementById('hud-batt-val').textContent = `${latestDashboard.battPct}%`;
+    }
+
+    if (latestTelemetry) {
+      currentAttitude.battMv = latestTelemetry.battMv;
+      document.getElementById('hud-volt-val').textContent = (latestTelemetry.battMv / 1000).toFixed(1) + 'V';
+    }
+
+    render3DView();
+    renderHorizonHUD();
+    renderSurfaces(latestSurfaces);
+    renderLogs(activeLogs);
+    document.getElementById('active-frame-info').textContent = `${activeLogs.length} logs synced`;
+  }
+
+  function renderSurfaces(surfaces) {
+    const container = document.getElementById('surfaces-container');
+    const surfaceIds = Object.keys(surfaces);
+
+    for (const sId of surfaceIds) {
+      const frame = surfaces[sId];
+      const def = surfaceDefMap[sId] || { name: `Surface 0x${parseInt(sId).toString(16).toUpperCase()}` };
+
+      let card = surfaceCardElements[sId];
+      if (!card) {
+        card = document.createElement('div');
+        card.className = 'surface-item';
+        card.innerHTML = `<div class="surface-header"><span>${def.name}</span><span class="surface-time" style="font-family: monospace; font-size: 11px; color: var(--text-muted);"></span></div><div class="surface-fields"></div>`;
+        container.appendChild(card);
+        surfaceCardElements[sId] = card;
+      }
+
+      card.querySelector('.surface-time').textContent = formatTime(frame.offsetMs);
+      const fieldsContainer = card.querySelector('.surface-fields');
+
+      if (frame.parsedFields && frame.parsedFields.length > 0) {
+        const rows = fieldsContainer.children;
+        if (rows.length !== frame.parsedFields.length) {
+          fieldsContainer.innerHTML = '';
+          for (const item of frame.parsedFields) {
+            const row = document.createElement('div');
+            row.className = 'surface-field-row';
+            row.innerHTML = `<span style="color: var(--text-muted);">${item.label}</span><span class="field-val" style="font-weight: 500;">${item.value}</span>`;
+            fieldsContainer.appendChild(row);
+          }
+        } else {
+          for (let i = 0; i < frame.parsedFields.length; i++) {
+            rows[i].querySelector('.field-val').textContent = frame.parsedFields[i].value;
+          }
+        }
+      }
+    }
+  }
+
+  function renderLogs(logs) {
+    const tbody = document.getElementById('log-rows');
+    if (logs.length < lastRenderedLogCount) {
+      tbody.innerHTML = '';
+      lastRenderedLogCount = 0;
+    }
+
+    if (logs.length === lastRenderedLogCount) return;
+
+    const fragment = document.createDocumentFragment();
+    for (let i = lastRenderedLogCount; i < logs.length; i++) {
+      const item = logs[i];
+      const rec = item.logRecord;
+      const tr = document.createElement('tr');
+      const timeStr = formatTime(item.offsetMs);
+      const tagStr = tagToString(rec.tag);
+
+      tr.innerHTML = `
+        <td style="color: var(--text-muted);">${timeStr}</td>
+        <td style="color: var(--accent); font-weight: bold;">${tagStr}</td>
+        <td>${rec.instance}</td>
+        <td>${rec.type}</td>
+        <td>${rec.code}</td>
+        <td>${rec.value}</td>
+        <td style="color: var(--text-muted);">${rec.uptime}</td>
+      `;
+      fragment.appendChild(tr);
+    }
+    tbody.appendChild(fragment);
+    lastRenderedLogCount = logs.length;
+    const container = document.getElementById('tab-logs');
+    container.scrollTop = container.scrollHeight;
+  }
+
+  function animStep(timestamp) {
+    if (!isPlaying) return;
+    if (lastAnimTime === 0) lastAnimTime = timestamp;
+    const rawDelta = timestamp - lastAnimTime;
+    lastAnimTime = timestamp;
+    const delta = Math.min(rawDelta, 100) * playSpeed;
+
+    const nextOffset = currentPlaybackOffset + delta;
+    if (nextOffset >= durationMs) {
+      updateStateTo(durationMs);
+      pausePlayback();
+      return;
+    }
+    updateStateTo(nextOffset);
+    requestAnimationFrame(animStep);
+  }
+
+  function startPlayback() {
+    if (currentPlaybackOffset >= durationMs) currentPlaybackOffset = 0;
+    isPlaying = true;
+    lastAnimTime = 0;
+    document.getElementById('btn-play').textContent = '⏸ Pause';
+    requestAnimationFrame(animStep);
+  }
+
+  function pausePlayback() {
+    isPlaying = false;
+    document.getElementById('btn-play').textContent = '▶ Play';
+  }
+
+  document.getElementById('btn-play').addEventListener('click', () => {
+    if (isPlaying) pausePlayback();
+    else startPlayback();
+  });
+
+  document.getElementById('timeline').addEventListener('input', (e) => {
+    pausePlayback();
+    updateStateTo(parseInt(e.target.value, 10));
+  });
+
+  document.getElementById('btn-step-fwd').addEventListener('click', () => {
+    pausePlayback();
+    for (const f of decodedFrames) {
+      if (f.offsetMs > currentPlaybackOffset) {
+        updateStateTo(f.offsetMs);
+        return;
+      }
+    }
+    updateStateTo(durationMs);
+  });
+
+  document.getElementById('btn-step-back').addEventListener('click', () => {
+    pausePlayback();
+    for (let i = decodedFrames.length - 1; i >= 0; i--) {
+      if (decodedFrames[i].offsetMs < currentPlaybackOffset) {
+        updateStateTo(decodedFrames[i].offsetMs);
+        return;
+      }
+    }
+    updateStateTo(0);
+  });
+
+  document.getElementById('speed-select').addEventListener('change', (e) => {
+    playSpeed = parseFloat(e.target.value);
+  });
+
+  // Drag and drop support
+  const dropZone = document.getElementById('drop-zone');
+  dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('dragover'); });
+  dropZone.addEventListener('dragleave', () => { dropZone.classList.remove('dragover'); });
+  dropZone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dropZone.classList.remove('dragover');
+    if (e.dataTransfer.files.length > 0) {
+      loadFromFile(e.dataTransfer.files[0]);
+    }
+  });
+
+  document.getElementById('file-input').addEventListener('change', (e) => {
+    if (e.target.files.length > 0) {
+      loadFromFile(e.target.files[0]);
+    }
+  });
+
+  document.getElementById('btn-load-new').addEventListener('click', () => {
+    document.getElementById('file-input').click();
+  });
+
+  document.getElementById('btn-sample-header').addEventListener('click', () => {
+    loadSampleData();
+  });
+
+  function loadFromFile(file) {
+    const reader = new FileReader();
+    reader.onload = (evt) => {
+      try {
+        const json = JSON.parse(evt.target.result);
+        initSession(json);
+      } catch (err) {
+        alert('Invalid replay JSON file: ' + err.message);
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  function loadSampleData() {
+    if (window.SAMPLE_REPLAY) {
+      initSession(window.SAMPLE_REPLAY);
+      return;
+    }
+    fetch('sample_replay.json')
+      .then(res => {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+      })
+      .then(data => initSession(data))
+      .catch(err => {
+        alert('Could not load sample_replay.json. Please click "Browse Replay File" to select sample_replay.json.');
+      });
+  }
+
+  // Check if session data is already embedded
+  const scriptTag = document.getElementById('session-data');
+  if (scriptTag && scriptTag.textContent.trim().length > 0) {
+    try {
+      const data = JSON.parse(scriptTag.textContent);
+      initSession(data);
+    } catch (e) {
+      console.error('Failed to parse embedded session data', e);
+    }
+  }
+</script>
+</body>
+</html>

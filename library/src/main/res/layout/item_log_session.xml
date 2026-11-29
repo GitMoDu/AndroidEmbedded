@@ -4,43 +4,57 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:paddingVertical="8dp">
+    android:paddingVertical="4dp">
 
     <View
+        android:id="@+id/session_divider_left"
         android:layout_width="0dp"
         android:layout_height="1dp"
-        android:layout_marginHorizontal="16dp"
+        android:layout_marginStart="8dp"
+        android:layout_marginEnd="6dp"
+        android:alpha="0.25"
         android:background="@color/log_text_secondary"
-        android:alpha="0.3"
         app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toStartOf="@+id/tv_session_id"
+        app:layout_constraintEnd_toStartOf="@+id/session_badge"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
 
-    <androidx.appcompat.widget.AppCompatTextView
-        android:id="@+id/tv_session_id"
+    <LinearLayout
+        android:id="@+id/session_badge"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:fontFamily="monospace"
-        android:paddingHorizontal="8dp"
-        android:textColor="@color/log_text_secondary"
-        android:textSize="12sp"
-        android:textStyle="bold"
+        android:background="@drawable/bg_log_session_badge"
+        android:gravity="center"
+        android:orientation="horizontal"
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="2dp"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent"
-        tools:text="SESSION: 123456789" />
+        app:layout_constraintTop_toTopOf="parent">
+
+        <androidx.appcompat.widget.AppCompatTextView
+            android:id="@+id/tv_session_id"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:textColor="@color/log_text_secondary"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            tools:text="◈ SESSION #42  •  2026-11-26 13:32:02 (68 logs)" />
+    </LinearLayout>
 
     <View
+        android:id="@+id/session_divider_right"
         android:layout_width="0dp"
         android:layout_height="1dp"
-        android:layout_marginHorizontal="16dp"
+        android:layout_marginStart="6dp"
+        android:layout_marginEnd="8dp"
+        android:alpha="0.25"
         android:background="@color/log_text_secondary"
-        android:alpha="0.3"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toEndOf="@+id/tv_session_id"
+        app:layout_constraintStart_toEndOf="@+id/session_badge"
         app:layout_constraintTop_toTopOf="parent" />
 
 </androidx.constraintlayout.widget.ConstraintLayout>
