@@ -175,10 +175,13 @@ class VirtualPadMapper(private val focusedMode: Boolean = true) : ControllerInpu
                     getCenteredShort(event, event.device, MotionEvent.AXIS_Y)
                 )
 
-                writeController.setJoy2(
-                    getCenteredShort(event, event.device, MotionEvent.AXIS_Z),
-                    getCenteredShort(event, event.device, MotionEvent.AXIS_RZ)
-                )
+                val j2x = getCenteredShort(event, event.device, MotionEvent.AXIS_Z).let {
+                    if (it.toInt() == 0) getCenteredShort(event, event.device, MotionEvent.AXIS_RX) else it
+                }
+                val j2y = getCenteredShort(event, event.device, MotionEvent.AXIS_RZ).let {
+                    if (it.toInt() == 0) getCenteredShort(event, event.device, MotionEvent.AXIS_RY) else it
+                }
+                writeController.setJoy2(j2x, j2y)
 
                 writeController.setL2(getLinearShort(event, event.device, MotionEvent.AXIS_BRAKE))
                 writeController.setR2(getLinearShort(event, event.device, MotionEvent.AXIS_GAS))
