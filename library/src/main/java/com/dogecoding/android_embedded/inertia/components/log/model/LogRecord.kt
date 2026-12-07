@@ -4,7 +4,7 @@ import com.dogecoding.android_core.extension.getUIntLe
 import com.dogecoding.android_core.extension.getUShortLe
 import com.dogecoding.android_embedded.inertia.components.log.log.Model
 import com.dogecoding.android_embedded.inertia.components.log.log.Model.LOG_TAG
-import com.dogecoding.android_embedded.uart_interface.codec.Fletcher16
+import com.dogecoding.android_embedded.inertia.components.core.checksum.Fletcher16
 import kotlin.ubyteArrayOf
 
 @OptIn(ExperimentalUnsignedTypes::class)

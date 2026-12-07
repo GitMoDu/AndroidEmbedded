@@ -1,5 +1,7 @@
 package com.dogecoding.android_embedded.uart_interface.codec
 
+import com.dogecoding.android_embedded.inertia.components.core.checksum.Fletcher16
+
 @OptIn(ExperimentalUnsignedTypes::class)
 class UartCrc(private val key: UByteArray) {
 
