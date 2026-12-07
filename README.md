@@ -1,90 +1,79 @@
 # AndroidEmbedded
 
-Collection of utilities for Android apps to interact with embedded devices.
+Collection of Android utilities and integration modules for communicating with and testing embedded devices (Inertia, UartInterface, VirtualPad, BLE/USB serial, and OpticalOutput).
 
-This library acts primarily as an Android-side integration layer for embedded-oriented libraries and related app components, with supporting utilities for transport, storage, and device interaction.
+## Projects
 
-# Embedded integrations
+This repository contains two independent Gradle projects:
 
-## Uart Interface
+- `library/` (`com.dogecoding:android-embedded`) — Standalone reusable Android library project (`minSdk 28`, `compileSdk 36`, Java/Kotlin JVM 11).
+- `sample/` (`com.dogecoding.android_embedded.sample`) — Standalone showcase & firmware validation app that consumes `../library` via Gradle composite build (just like external consumer apps), featuring the generic **OpticalOutput Scanner** bench pairing with `Inertia`'s `OpticalOutputLed` and `IntegerRay`'s `OpticalOutputStrip`.
 
-Embedded Library: https://github.com/GitMoDu/UartInterface
+## Consuming `library/` via Gradle Composite Build
 
-Android integration utilities for serial communication with embedded targets.
+`library/` owns its own Gradle wrapper and `gradle/libs.versions.toml`. Consuming apps include it directly via `includeBuild(...)` in their `settings.gradle.kts` without duplicating library dependencies into their own version catalogs:
 
-- Interface ViewModel with configurable messenger parameters such as baud rate and keys
-- Hardware serial (UART) connection management
-- Realtime-compatible asynchronous receive handling
-- Async request/reply helpers with lambda-based callbacks
+```kotlin
+// settings.gradle.kts
+includeBuild("C:/Git/AndroidEmbedded/library") {
+    dependencySubstitution {
+        substitute(module("com.dogecoding:android-embedded")).using(project(":"))
+    }
+}
+```
 
-## VirtualPad
+```kotlin
+// app/build.gradle.kts
+dependencies {
+    implementation("com.dogecoding:android-embedded")
+}
+```
 
-Embedded Library: https://github.com/GitMoDu/VirtualPad
+## Embedded Integrations
 
-Android-side components for virtual control mapping.
-
-- Android native controller to virtual map mapper
-- Scheduled task updater utilities
-
-## Inertia
+### Inertia
 
 Embedded Library: https://github.com/GitMoDu/Inertia
 
-Android-side support for integrating Inertia-based embedded systems.
+- **OpticalOutput (`inertia.components.optical_output`)**:
+  - CameraX high-FPS capture (`CameraCaptureController`, `OpticalFrameAnalyzer`, `GyroMotionTracker`)
+  - Discovery v1 (`1 0 1 0 1 1 0` + 5-cell balanced 4B/5B profile + 100 ms handover) + generalized `N`-lane Direct-NRZ DC-balanced 4B/5B monochrome (`0x00..0x06`) and RGB color-laned (`0x08..0x0E`) protocol decoders (`FourBFiveB`, `FourBFiveBDecoder`, `ParallelLaneDecoder`, `RgbPrototypeDemapper`, `PacketFramer`, `OpticalOutputPacket`, `OpticalReceiverPipeline`)
+  - Strip tracking, ROI sampling, and viewfinder overlay (`OpticalStripTracker`, `RoiBlobSampler`, `BlobOverlayView`)
+- **Odometry & Versioned Records (`inertia.components.odometry`, `inertia.components.storage.versioned_record`, `inertia.core.checksum`)**:
+  - `Fletcher16`, `Fletcher32`, `VersionedRecordCodec`, `OdometryBase`, `OdometryRecordParser`, `TextDate`
+- **Logging, Replay & Surfaces (`inertia.components.log`, `inertia.components.replay`, `inertia.components.surface`)**:
+  - Structured log models, formatters, Room log storage, `LogView`, replay recording, and payload surfaces
 
-- Inertia component models and payload surface abstractions
-- Structured log tags and formatters for embedded events
-- Android helpers for parsing, presenting, and working with Inertia component data
-- Support code for storage, task profiling, AHRS, power train, and related embedded domains
+### Uart Interface
 
-# Android-side support components
+Embedded Library: https://github.com/GitMoDu/UartInterface
 
-These components support the embedded integrations above, but are not all standalone embedded libraries themselves.
+- Interface ViewModel with configurable messenger parameters
+- Hardware serial (UART) connection management and async request/reply helpers
 
-## BLE serial support
+### VirtualPad
 
-Additional Android BLE transport support for serial-style device communication.
+Embedded Library: https://github.com/GitMoDu/VirtualPad
 
-- BLE scanning and device discovery
-- BLE connection dialog and ViewModel support
-- BLE serial manager integrations
-- Nordic BLE-based transport helpers
+- Android native gamepad/controller mapping and scheduled task updater utilities
 
-## Cloud storage support
+## Android-Side Support Components
 
-Android cloud integrations for moving device data, logs, or exported files.
+- **BLE & USB Serial (`serial`)**: Nordic BLE scanner/connection dialog/ViewModel and USB serial transport helpers
+- **Cloud Storage (`android_components.cloud`)**: Google Drive and Microsoft OneDrive file sync abstractions, plus `CloudConfigChecker` runtime OAuth config validation & diagnostics
+- **Secure Local Storage (`android_core.shared_preferences`)**: Tink-backed encrypted SharedPreferences
+- **Haptics & Custom Views (`android_core.haptic`, `android_components.custom_views`)**: Haptic engine helpers and 3D `OrientationVisualizerView`
 
-- Google Drive support
-- OneDrive support
-- Shared cloud storage provider abstraction for file operations
+## Building & Testing Standalone
 
-## Secure local storage
+Open either `library/` or `sample/` directly in Android Studio, or run from their directories:
 
-Utilities for storing app/device-related data securely on Android.
+```powershell
+# Library unit tests
+cd library
+.\gradlew testDebugUnitTest
 
-- Tink-backed SharedPreferences implementation
-- Android secure storage helper components
-
-## Haptics and Android utilities
-
-General Android helper components used by device-facing applications.
-
-- Haptic engine utilities
-- View and UI extension helpers
-- Shared Android support code
-
-# Module
-
-This repository currently exposes a single Android library module:
-
-- `:library`
-
-# Platform
-
-- `minSdk 28`
-- `compileSdk 36`
-- Java 11 / Kotlin JVM 11
-
-# Notes
-
-Most embedded-specific functionality in this repository is designed to complement or integrate with external embedded libraries rather than replace them directly. The Android module provides the application-side transport, UI, storage, and integration glue needed to use those systems in Android apps.
+# Sample app (consumes ../library via composite build)
+cd sample
+.\gradlew assembleDebug testDebugUnitTest
+```
