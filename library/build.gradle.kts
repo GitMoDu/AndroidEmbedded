@@ -5,6 +5,9 @@ plugins {
     alias(libs.plugins.legacy.kapt)
 }
 
+group = "com.dogecoding"
+version = "1.0.0"
+
 android {
     namespace = "com.dogecoding.android_embedded"
     compileSdk = 36
@@ -97,7 +100,16 @@ dependencies {
     api(libs.androidx.room.ktx)
     add("kapt", libs.androidx.room.compiler)
 
+    // CameraX & coroutines for inertia.components.optical_output
+    api(libs.androidx.camera.core)
+    api(libs.androidx.camera.camera2)
+    api(libs.androidx.camera.lifecycle)
+    api(libs.androidx.camera.view)
+    api(libs.androidx.concurrent.futures.ktx)
+    api(libs.kotlinx.coroutines.android)
+
     testImplementation(libs.junit)
+    testImplementation(libs.truth)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
 
