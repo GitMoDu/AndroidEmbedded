@@ -2,7 +2,7 @@ package com.dogecoding.android_embedded.inertia.components.core.model
 
 /*
  * Angle type definition (angle_t = uint16_t).
- * Maps 360º to an modular integer 16 bit unsigned value.
+ * Maps 360º to a modular integer 16 bit unsigned value.
  */
 class Angle {
     companion object {
