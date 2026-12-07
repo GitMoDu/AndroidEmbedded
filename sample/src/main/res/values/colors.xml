@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="sample_primary">#1E88E5</color>
+    <color name="sample_on_primary">#FFFFFF</color>
+    <color name="sample_surface">#121417</color>
+    <color name="sample_surface_card">#1C2128</color>
+    <color name="sample_on_surface">#F0F6FC</color>
+    <color name="sample_on_surface_muted">#9AA4B2</color>
+    <color name="sample_accent_ok">#3FB950</color>
+    <color name="sample_accent_warn">#D29922</color>
+    <color name="sample_accent_err">#F85149</color>
+    <color name="scanner_hud_scrim">#CC0D1117</color>
+    <color name="scanner_pill_scrim">#B30D1117</color>
+</resources>

@@ -1,0 +1,228 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AndroidEmbedded Sample</string>
+    <string name="catalog_subtitle">Standalone component demos &amp; firmware validation benches</string>
+
+    <!-- OpticalOutput Scanner -->
+    <string name="demo_optical_title">OpticalOutput Scanner</string>
+    <string name="demo_optical_summary">CameraX + OpticalOutput v1 (mono &amp; RGB color-laned 1–64×) generic Layer 1 packet and OdometryBase inspector. Pairs with Inertia OpticalOutputLed &amp; IntegerRay OpticalOutputStrip.</string>
+    <string name="demo_optical_badge">Camera • Firmware Bench</string>
+
+    <string name="scanner_permission_required">Camera permission is required to scan OpticalOutput LEDs.</string>
+    <string name="scanner_grant_permission">Grant Camera Permission</string>
+    <string name="scanner_back">Back</string>
+    <string name="scanner_debug_on">Debug On</string>
+    <string name="scanner_debug_off">Debug Off</string>
+    <string name="scanner_reset">Reset</string>
+    <string name="scanner_shutter_auto">Auto</string>
+    <string name="scanner_exposure_default">Exposure: Auto</string>
+    <string name="scanner_exposure_darker">− Darker</string>
+    <string name="scanner_exposure_brighter">Brighter +</string>
+    <string name="scanner_waiting_packet">Waiting for OpticalOutput v1 burst…</string>
+    <string name="scanner_progress_seeking">Seeking optical signal…</string>
+    <string name="scanner_progress_locked_seek">Light locked • waiting for discovery preamble…</string>
+    <string name="scanner_progress_training">Signal detected • locking 4B/5B sync…</string>
+    <string name="scanner_progress_descriptor">Reading Discovery v1 profile…</string>
+
+    <!-- OpticalOutput Flash Transmitter -->
+    <string name="demo_optical_tx_title">OpticalOutput Flash Transmitter</string>
+    <string name="demo_optical_tx_summary">Phone rear flash (Camera2 torch) 1-Lane (0x00) OpticalOutput v1 frame encoder &amp; burst transmitter. Point a second phone running OpticalOutput Scanner at the flash.</string>
+    <string name="demo_optical_tx_badge">Flash • Transmitter</string>
+
+    <string name="tx_profile_badge">1-Lane 0x00 • 16 bps</string>
+    <string name="tx_status_idle">IDLE • Ready</string>
+    <string name="tx_strength_default">Flash 1/1</string>
+    <string name="tx_start">Transmit Burst</string>
+    <string name="tx_stop">Stop Transmitting</string>
+    <string name="tx_fullscreen_pattern">Fullscreen Pattern</string>
+    <string name="tx_fullscreen_exit_hint">Fullscreen pattern mode — tap anywhere or press Back to exit</string>
+    <string name="tx_loop">Loop</string>
+    <string name="tx_use_rear_flash">Rear Flash (Torch)</string>
+    <string name="tx_lamp_hint">Circle mirrors live output</string>
+    <string name="tx_packet_composer">OpticalOutput v1 Payload</string>
+    <string name="tx_preset_ping">Quick Ping</string>
+    <string name="tx_preset_odometry">OdometryBase</string>
+    <string name="tx_preset_hex">Hex Test</string>
+    <string name="tx_payload_mode_label">Layer 1 Payload Format</string>
+    <string name="tx_mode_odometry">Odometry</string>
+    <string name="tx_mode_text">UTF-8</string>
+    <string name="tx_mode_hex">Hex</string>
+    <string name="tx_field_boot_count">Boot Counter</string>
+    <string name="tx_field_uptime_sec">Uptime (seconds)</string>
+    <string name="tx_field_payload_text">Payload UTF-8 Text</string>
+    <string name="tx_field_payload_hex">Payload Hex Bytes (e.g. DE AD BE EF)</string>
+    <string name="tx_invalid_packet">Invalid payload configuration</string>
+
+    <!-- OpticalOutput Screen Strip Transmitter -->
+    <string name="demo_optical_screen_tx_title">OpticalOutput Screen Strip Tx</string>
+    <string name="demo_optical_screen_tx_summary">Multi-lane monochrome (1–64×) &amp; RGB color-laned (1–64×, up to 3,072 bps) OpticalOutput v1 screen-strip emitter. Scan this screen from a second phone.</string>
+    <string name="demo_optical_screen_tx_badge">Display • Multi-Lane RGB</string>
+
+    <string name="screen_tx_max_brightness">Max Bright</string>
+    <string name="screen_tx_color_mode">Link Mode</string>
+    <string name="screen_tx_mono">Monochrome (0x00–0x06)</string>
+    <string name="screen_tx_rgb">RGB 3-Ch (0x08–0x0E)</string>
+    <string name="screen_tx_regions_label">Parallel Strip Regions</string>
+    <string name="screen_tx_preset_banner">Long Banner</string>
+    <string name="screen_tx_payload_hint">Payload (type ODOMETRY for OdometryBase, or UTF-8 text)</string>
+    <string name="screen_tx_status_pause">PAUSE • Next burst #%1$d…</string>
+    <string name="screen_tx_status_done">DONE • %1$d burst(s) sent</string>
+
+    <!-- 3D Orientation Visualizer + Replay Recorder -->
+    <string name="demo_orientation_title">3D Orientation &amp; Replay Recorder</string>
+    <string name="demo_orientation_summary">OpenGL ES 3 OrientationVisualizerView driven by live phone IMU (TYPE_ROTATION_VECTOR) or manual sliders, with Room ReplayRecorder and JSON / offline HTML export.</string>
+    <string name="demo_orientation_badge">OpenGL • IMU • Replay</string>
+
+    <string name="orientation_tare">Zero / Tare</string>
+    <string name="orientation_source_imu">Phone IMU</string>
+    <string name="orientation_source_manual">Manual Sliders</string>
+    <string name="orientation_no_imu_sensor">Rotation vector sensor unavailable on this device — using Manual mode.</string>
+    <string name="orientation_pitch">Pitch (°)</string>
+    <string name="orientation_roll">Roll (°)</string>
+    <string name="orientation_yaw">Yaw (°)</string>
+    <string name="orientation_reset_pose">Reset Angles</string>
+    <string name="orientation_ground_grid">Ground Grid</string>
+    <string name="orientation_scale">Scale</string>
+    <string name="orientation_replay_section">ReplayRecorder &amp; ReplayExporter</string>
+    <string name="orientation_replay_idle">Idle — tap Start Recording to capture orientation frames</string>
+    <string name="orientation_replay_disabled">Recorder disabled</string>
+    <string name="orientation_start_rec">Start Recording</string>
+    <string name="orientation_stop_rec">Stop Recording</string>
+    <string name="orientation_mark_event">Mark Event</string>
+    <string name="orientation_event_marked">Replay event marker recorded</string>
+    <string name="orientation_replay_min_hint">Record for at least 2 seconds so ReplayRecorder persists the session (shorter handshake bursts are auto-discarded).</string>
+    <string name="orientation_no_sessions">No recorded sessions yet.</string>
+    <string name="orientation_export_json">JSON</string>
+    <string name="orientation_export_html">HTML</string>
+    <string name="orientation_export_saved">Exported to:\n%1$s (%.1f KB)</string>
+    <string name="orientation_export_failed">Failed to export session</string>
+
+    <!-- Haptic DAC Playground -->
+    <string name="demo_haptic_title">Haptic DAC Playground</string>
+    <string name="demo_haptic_summary">Interactive tester for HapticEngine / HapticDAC primitives (Tick, Click, Short, Long, Start/End Signals) and multi-step vibration patterns.</string>
+    <string name="demo_haptic_badge">Haptics • Hardware</string>
+
+    <string name="haptic_enable_engine">Enable HapticEngine feedback</string>
+    <string name="haptic_primitives_header">HapticDAC Primitives</string>
+    <string name="haptic_tick">Tick</string>
+    <string name="haptic_click">Click</string>
+    <string name="haptic_short">Short (20ms)</string>
+    <string name="haptic_long">Long (350ms)</string>
+    <string name="haptic_start_signal">Start Signal</string>
+    <string name="haptic_end_signal">End Signal</string>
+    <string name="haptic_sequences_header">Pattern Sequences</string>
+    <string name="haptic_seq_telemetry">Telemetry Burst (3× Tick)</string>
+    <string name="haptic_seq_lock">Link Lock (Start → Click)</string>
+    <string name="haptic_seq_alert">Error Alert (Long → Short → Long)</string>
+    <string name="haptic_cancel_all">Cancel Active Vibration (onStop)</string>
+    <string name="haptic_history_header">Trigger History</string>
+    <string name="haptic_history_empty">Tap any primitive above to test device haptics…</string>
+
+    <!-- VirtualPad & Gamepad Inspector -->
+    <string name="demo_virtualpad_title">VirtualPad &amp; Gamepad Inspector</string>
+    <string name="demo_virtualpad_summary">VirtualPadView live renderer, GamepadManager HID controller mapper, WriteVirtualPad simulator, and raw button bitmask / analog axis inspector.</string>
+    <string name="demo_virtualpad_badge">Input • Gamepad</string>
+
+    <string name="vpad_no_physical_controller">No physical gamepad detected — connect Bluetooth/USB HID or use Simulator below.</string>
+    <string name="vpad_mode_simulator">On-Screen Simulator</string>
+    <string name="vpad_mode_physical">Physical Gamepad</string>
+    <string name="vpad_sim_buttons_hint">Press &amp; hold buttons or drag analog sliders (WriteVirtualPad)</string>
+    <string name="vpad_l1">L1</string>
+    <string name="vpad_r1">R1</string>
+    <string name="vpad_sel">SEL</string>
+    <string name="vpad_sta">STA</string>
+    <string name="vpad_left">◀</string>
+    <string name="vpad_up">▲</string>
+    <string name="vpad_down">▼</string>
+    <string name="vpad_right">▶</string>
+    <string name="vpad_a">A</string>
+    <string name="vpad_b">B</string>
+    <string name="vpad_x">X</string>
+    <string name="vpad_y">Y</string>
+    <string name="vpad_l3">L3</string>
+    <string name="vpad_r3">R3</string>
+    <string name="vpad_joy1_x">Left Stick X (Joy1X)</string>
+    <string name="vpad_joy1_y">Left Stick Y (Joy1Y)</string>
+    <string name="vpad_joy2_x">Right Stick X (Joy2X)</string>
+    <string name="vpad_joy2_y">Right Stick Y (Joy2Y)</string>
+    <string name="vpad_l2_axis">Left Trigger (L2)</string>
+    <string name="vpad_r2_axis">Right Trigger (R2)</string>
+    <string name="vpad_reset_all">Reset All Axes</string>
+
+    <!-- USB / BLE Serial & COBS UART Console -->
+    <string name="demo_serial_title">Serial &amp; COBS UART Console</string>
+    <string name="demo_serial_summary">USB OTG (UsbSerial), BLE UART (BleConnectDialog / NUS), and virtual Loopback transport paired with SerialDebugView and COBS + Fletcher-16 UartMessenger.</string>
+    <string name="demo_serial_badge">USB • BLE • COBS UART</string>
+
+    <string name="serial_mode_loopback">Loopback</string>
+    <string name="serial_mode_usb">USB OTG</string>
+    <string name="serial_mode_ble">BLE UART</string>
+    <string name="serial_loopback_hint">Virtual loopback wire active — test COBS + Fletcher-16 framing and SerialDebugView with zero hardware.</string>
+    <string name="serial_usb_none">No USB-Serial devices detected. Plug in an FTDI/CP210x/CH340/CDC adapter via OTG and tap Rescan.</string>
+    <string name="serial_baud_9600">9600</string>
+    <string name="serial_baud_115200">115200</string>
+    <string name="serial_baud_230400">230400</string>
+    <string name="serial_baud_921600">921600</string>
+    <string name="serial_rescan_usb">Rescan USB</string>
+    <string name="serial_connect_usb">Connect USB</string>
+    <string name="serial_disconnect">Disconnect</string>
+    <string name="serial_ble_none">No BLE UART device connected. Tap Scan to open BleConnectDialog.</string>
+    <string name="serial_ble_scan_dialog">Scan BLE Devices</string>
+    <string name="serial_cobs_section">UartMessenger (COBS + Fletcher-16)</string>
+    <string name="serial_hex_mode">Hex Payload</string>
+    <string name="serial_header_hint">Hdr (hex)</string>
+    <string name="serial_payload_hint">Payload (try 00 bytes!)</string>
+    <string name="serial_send_cobs">Send COBS Framed Message</string>
+    <string name="serial_cobs_wire_placeholder">Wire COBS bytes will appear here after sending…</string>
+    <string name="serial_cobs_rx_placeholder">Waiting for decoded COBS + Fletcher-16 frame…</string>
+    <string name="serial_raw_send_hint">Raw Serial UTF-8 Payload</string>
+    <string name="serial_raw_default">PING</string>
+    <string name="serial_send_raw">Send Raw</string>
+    <string name="serial_debug_view_header">SerialDebugView (Hex RX/TX + Periodic PING)</string>
+    <string name="serial_not_connected">Serial transport is not connected</string>
+    <string name="serial_invalid_header">Header must be a hex byte (00..FF)</string>
+    <string name="serial_invalid_hex">Invalid hex payload bytes</string>
+    <string name="serial_send_failed">Failed to send COBS message</string>
+
+    <!-- Cloud Sync Status & Setup Assistant -->
+    <string name="demo_cloud_title">Cloud Sync Status &amp; Setup</string>
+    <string name="demo_cloud_summary">Interactive CloudStatusView preview, live Google Drive &amp; OneDrive config diagnostics (with on-app missing-config instructions &amp; signing hashes), and quota check.</string>
+    <string name="demo_cloud_badge">Cloud • GDrive • OneDrive</string>
+
+    <string name="cloud_preview_section">CloudStatusView Interactive Preview</string>
+    <string name="cloud_pending_count">Pending queue: %1$d item(s)</string>
+    <string name="cloud_minus">−</string>
+    <string name="cloud_plus">+</string>
+    <string name="cloud_state_disabled">Disabled</string>
+    <string name="cloud_state_synced">Synced</string>
+    <string name="cloud_state_unsynced">Unsynced</string>
+    <string name="cloud_state_uploading">Uploading</string>
+    <string name="cloud_simulate_batch">Simulate 5-File Upload Batch</string>
+    <string name="cloud_diagnostics_section">Provider Config Diagnostics</string>
+    <string name="cloud_provider_google">Google Drive (Credential Manager + Drive API)</string>
+    <string name="cloud_provider_onedrive">Microsoft OneDrive (MSAL + Graph API)</string>
+    <string name="cloud_copy_sha1">Copy SHA-1</string>
+    <string name="cloud_copy_base64">Copy Base64 Hash</string>
+    <string name="cloud_show_setup_guide">Show Setup Instructions &amp; Config Templates</string>
+    <string name="cloud_hide_setup_guide">Hide Setup Instructions &amp; Config Templates</string>
+    <string name="cloud_guide_google_title">Google Drive Setup (assets/google-services.json)</string>
+    <string name="cloud_guide_google_body">1. In Google Cloud Console, enable Google Drive API.\n2. Create an OAuth 2.0 Android client for:\n   Package: %2$s\n   SHA-1:   %3$s\n3. Create an OAuth 2.0 Web client (its client_id is used by Credential Manager).\n4. Create file:\n   %1$s\n\n%4$s</string>
+    <string name="cloud_copy_google_json">Copy google-services.json</string>
+    <string name="cloud_guide_onedrive_title">OneDrive Setup (MSAL raw config + Manifest)</string>
+    <string name="cloud_guide_onedrive_body">1. In Microsoft Entra ID, register an App (Accounts in any org + personal MS accounts).\n2. Add Android platform with:\n   Package: %3$s\n   Signature Hash: %4$s\n3. Grant delegated Microsoft Graph permission: Files.ReadWrite.\n4. Create file:\n   %1$s\n\n%5$s\n\n5. Add BrowserTabActivity inside &lt;application&gt; in:\n   %2$s\n\n%6$s</string>
+    <string name="cloud_copy_onedrive_json">Copy MSAL JSON</string>
+    <string name="cloud_copy_manifest_xml">Copy Manifest XML</string>
+    <string name="cloud_live_section">Live Account &amp; Storage Quota (CloudStorageViewModel)</string>
+    <string name="cloud_not_signed_in">Not signed in. Configure a provider above to test live cloud auth &amp; folder quota.</string>
+    <string name="cloud_sign_in_google">Sign in Google</string>
+    <string name="cloud_sign_in_onedrive">Sign in OneDrive</string>
+    <string name="cloud_refresh_storage">Refresh Storage</string>
+    <string name="cloud_sign_out">Sign Out</string>
+    <string name="cloud_storage_empty">Storage usage will appear here once signed in.</string>
+    <string name="cloud_missing_config_dialog_title">%1$s Configuration Required</string>
+    <string name="cloud_open_setup_guide">View Setup Guide</string>
+    <string name="cloud_try_anyway">Try Anyway</string>
+    <string name="cloud_event_error">Last Error: %1$s</string>
+    <string name="cloud_event_ok">Status: %1$s</string>
+    <string name="cloud_copied_toast">Copied %1$s to clipboard</string>
+</resources>

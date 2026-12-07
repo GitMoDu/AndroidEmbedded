@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.AndroidEmbeddedSample" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/sample_primary</item>
+        <item name="colorOnPrimary">@color/sample_on_primary</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
+    <style name="Theme.AndroidEmbeddedSample.Scanner" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/sample_primary</item>
+        <item name="colorOnPrimary">@color/sample_on_primary</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>

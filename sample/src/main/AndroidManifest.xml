@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Camera & Flash (OpticalOutput Scanner & Flash Transmitter) -->
+    <uses-feature
+        android:name="android.hardware.camera.any"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.camera.flash"
+        android:required="false" />
+    <uses-permission android:name="android.permission.CAMERA" />
+
+    <!-- Haptic DAC Playground -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+
+    <!-- USB OTG Serial (optional) -->
+    <uses-feature
+        android:name="android.hardware.usb.host"
+        android:required="false" />
+
+    <!-- BLE UART Serial (optional) -->
+    <uses-feature
+        android:name="android.hardware.bluetooth_le"
+        android:required="false" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_ADMIN"
+        android:maxSdkVersion="30" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="s" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission
+        android:name="android.permission.ACCESS_FINE_LOCATION"
+        android:maxSdkVersion="30" />
+
+    <!-- Cloud Sync (Google Drive / OneDrive) -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <application
+        android:allowBackup="false"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.AndroidEmbeddedSample">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".optical.OpticalScannerActivity"
+            android:exported="false"
+            android:label="@string/demo_optical_title"
+            android:theme="@style/Theme.AndroidEmbeddedSample.Scanner" />
+
+        <activity
+            android:name=".optical.OpticalTransmitterActivity"
+            android:exported="false"
+            android:label="@string/demo_optical_tx_title"
+            android:theme="@style/Theme.AndroidEmbeddedSample.Scanner"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".optical.OpticalScreenTransmitterActivity"
+            android:exported="false"
+            android:label="@string/demo_optical_screen_tx_title"
+            android:theme="@style/Theme.AndroidEmbeddedSample.Scanner"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".orientation.OrientationDemoActivity"
+            android:exported="false"
+            android:label="@string/demo_orientation_title"
+            android:theme="@style/Theme.AndroidEmbeddedSample.Scanner" />
+
+        <activity
+            android:name=".haptic.HapticDemoActivity"
+            android:exported="false"
+            android:label="@string/demo_haptic_title"
+            android:theme="@style/Theme.AndroidEmbeddedSample.Scanner" />
+
+        <activity
+            android:name=".virtualpad.VirtualPadDemoActivity"
+            android:exported="false"
+            android:label="@string/demo_virtualpad_title"
+            android:theme="@style/Theme.AndroidEmbeddedSample.Scanner" />
+
+        <activity
+            android:name=".serial.SerialConsoleActivity"
+            android:exported="false"
+            android:label="@string/demo_serial_title"
+            android:theme="@style/Theme.AndroidEmbeddedSample.Scanner"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".cloud.CloudDemoActivity"
+            android:exported="false"
+            android:label="@string/demo_cloud_title"
+            android:theme="@style/Theme.AndroidEmbeddedSample.Scanner" />
+
+        <!--
+            OneDrive (MSAL) Redirect Activity:
+            To enable live OneDrive sign-in, copy the snippet shown in the Cloud Sync demo's
+            on-app Setup Guide (with this app's Base64 signature hash) here, and add
+            sample/src/main/res/raw/auth_config_single_account.json.
+        -->
+    </application>
+</manifest>

@@ -1,0 +1,98 @@
+# Lightweight 3D orientation reference craft (+Z nose, +X port/left, +Y up)
+mtllib demo_craft_mtl.mtl
+
+# Fuselage box vertices (1..8)
+v -0.25 -0.15 -0.80
+v  0.25 -0.15 -0.80
+v  0.25  0.15 -0.80
+v -0.25  0.15 -0.80
+v -0.25 -0.15  0.65
+v  0.25 -0.15  0.65
+v  0.25  0.15  0.65
+v -0.25  0.15  0.65
+
+# Nose tip vertex (9)
+v  0.00  0.00  1.45
+
+# Port (+X, Left) wing vertices (10..15)
+v  0.25 -0.05  0.30
+v  0.25  0.05  0.30
+v  0.25 -0.05 -0.55
+v  0.25  0.05 -0.55
+v  1.25 -0.02 -0.35
+v  1.25  0.02 -0.35
+
+# Starboard (-X, Right) wing vertices (16..21)
+v -0.25 -0.05  0.30
+v -0.25  0.05  0.30
+v -0.25 -0.05 -0.55
+v -0.25  0.05 -0.55
+v -1.25 -0.02 -0.35
+v -1.25  0.02 -0.35
+
+# Vertical tail fin vertices (22..27)
+v -0.04  0.15 -0.25
+v  0.04  0.15 -0.25
+v -0.04  0.15 -0.80
+v  0.04  0.15 -0.80
+v -0.03  0.72 -0.78
+v  0.03  0.72 -0.78
+
+# Canopy ridge vertices (28..31)
+v -0.16  0.15  0.45
+v  0.16  0.15  0.45
+v  0.00  0.32  0.10
+v  0.00  0.15 -0.25
+
+# Fuselage faces
+usemtl hull_white
+f 1 3 2
+f 1 4 3
+f 4 7 3
+f 4 8 7
+f 1 2 6
+f 1 6 5
+f 2 3 7
+f 2 7 6
+f 1 5 8
+f 1 8 4
+
+# Nose pyramid (+Z forward)
+usemtl nose_cyan
+f 5 6 9
+f 6 7 9
+f 7 8 9
+f 8 5 9
+
+# Canopy
+usemtl canopy_dark
+f 28 29 30
+f 29 31 30
+f 31 28 30
+
+# Port wing (+X, Red)
+usemtl port_red
+f 11 13 15
+f 10 14 12
+f 10 11 15
+f 10 15 14
+f 12 14 15
+f 12 15 13
+
+# Starboard wing (-X, Green)
+usemtl starboard_green
+f 17 21 19
+f 16 18 20
+f 16 20 21
+f 16 21 17
+f 18 19 21
+f 18 21 20
+
+# Vertical tail fin (+Y, Blue)
+usemtl tail_blue
+f 22 24 26
+f 23 27 25
+f 22 26 27
+f 22 27 23
+f 24 25 27
+f 24 27 26

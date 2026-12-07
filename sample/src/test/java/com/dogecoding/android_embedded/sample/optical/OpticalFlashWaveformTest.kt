@@ -1,0 +1,177 @@
+package com.dogecoding.android_embedded.sample.optical
+
+import com.dogecoding.android_embedded.inertia.components.date_time.TextDate
+import com.dogecoding.android_embedded.inertia.components.odometry.OdometryRecordParser
+import com.dogecoding.android_embedded.inertia.components.optical_output.protocol.DiscoveryProtocol
+import com.dogecoding.android_embedded.inertia.components.optical_output.protocol.FourBFiveB
+import com.dogecoding.android_embedded.inertia.components.optical_output.protocol.FourBFiveBDecoder
+import com.dogecoding.android_embedded.inertia.components.optical_output.protocol.FramerEvent
+import com.dogecoding.android_embedded.inertia.components.optical_output.protocol.FourBFiveBDecodeEvent
+import com.dogecoding.android_embedded.inertia.components.optical_output.protocol.OpticalPacketFramer
+import com.dogecoding.android_embedded.inertia.components.optical_output.protocol.OpticalProfile
+import com.google.common.truth.Truth.assertThat
+import org.junit.Test
+import kotlin.random.Random
+
+/**
+ * Verifies that waveforms produced by [OpticalBurstEncoder] for the phone flash transmitter
+ * decode end-to-end through the library's real [FourBFiveBDecoder], [OpticalPacketFramer],
+ * and [OdometryRecordParser].
+ */
+class OpticalFlashWaveformTest {
+
+    @Test
+    fun quickPingBurst_roundTripsThroughReal1LaneDecoderAndFramer() {
+        val payload = "PING".toByteArray(Charsets.UTF_8)
+        val wireBytes = OpticalBurstEncoder.buildValidatedFrame(payload)
+        val waveform = OpticalBurstEncoder.encodeMonochromeBurst(wireBytes)
+
+        assertThat(waveform.discoveryCells).isEqualTo(DiscoveryProtocol.ENCODED_CELLS)
+        assertThat(waveform.payloadCells).isEqualTo(FourBFiveB.parallelCellCount(wireBytes.size, 1))
+        assertThat(waveform.totalDurationNs).isEqualTo(
+            DiscoveryProtocol.nominalDurationUs(wireBytes.size, OpticalProfile.LANES_1) * 1_000L,
+        )
+
+        val decoded = decodeThroughRealReceiver(waveform)
+        assertThat(decoded.profile).isEqualTo(OpticalProfile.LANES_1)
+        assertThat(decoded.linkCrcValid).isTrue()
+        assertThat(decoded.payloadBytes).isEqualTo(payload)
+    }
+
+    @Test
+    fun odometryBaseBurst_roundTripsAndValidatesFletcher32VersionedRecord() {
+        val expectedDate = TextDate(year = 2026, month = 12, day = 6)
+        val recordBytes = OpticalBurstEncoder.buildOdometryRecordBytes(
+            startDate = expectedDate,
+            bootCounter = 42UL,
+            upTimeSeconds = 3600UL,
+        )
+        val wireBytes = OpticalBurstEncoder.buildValidatedFrame(recordBytes)
+        val waveform = OpticalBurstEncoder.encodeMonochromeBurst(wireBytes)
+
+        val decoded = decodeThroughRealReceiver(waveform)
+        assertThat(decoded.profile).isEqualTo(OpticalProfile.LANES_1)
+        assertThat(decoded.linkCrcValid).isTrue()
+
+        val odo = OdometryRecordParser.parse(decoded.payloadBytes)
+        assertThat(odo).isInstanceOf(OdometryRecordParser.ParseResult.Valid::class.java)
+        val validOdo = odo as OdometryRecordParser.ParseResult.Valid
+        assertThat(validOdo.header.version).isEqualTo(1)
+        assertThat(validOdo.base.startDate).isEqualTo(expectedDate)
+        assertThat(validOdo.base.bootCounter).isEqualTo(42UL)
+        assertThat(validOdo.base.upTimeSeconds).isEqualTo(3600UL)
+        assertThat(validOdo.installationPayload).isEmpty()
+    }
+
+    @Test
+    fun burstWithRealisticTorchHalJitter_stillDecodesCleanly() {
+        val payload = "Hello Optical v1!".toByteArray(Charsets.UTF_8)
+        val wireBytes = OpticalBurstEncoder.buildValidatedFrame(payload)
+        val waveform = OpticalBurstEncoder.encodeMonochromeBurst(wireBytes)
+
+        // Simulate +/- 3.5 ms random torch HAL transition jitter at 60 fps camera capture.
+        val decoded = decodeThroughRealReceiver(waveform, maxJitterNs = 3_500_000L)
+        assertThat(decoded.linkCrcValid).isTrue()
+        assertThat(String(decoded.payloadBytes, Charsets.UTF_8)).isEqualTo("Hello Optical v1!")
+    }
+
+    @Test
+    fun coalescedTransitions_alternateCleanlyAndEndLow() {
+        val wireBytes = OpticalBurstEncoder.buildValidatedFrame("EdgeCheck".toByteArray(Charsets.UTF_8))
+        val waveform = OpticalBurstEncoder.encodeMonochromeBurst(wireBytes)
+        val transitions = waveform.coalescedTransitions()
+
+        assertThat(transitions).isNotEmpty()
+        assertThat(transitions.first().levelHigh).isTrue()
+        assertThat(transitions.last().levelHigh).isFalse()
+        for (i in 1 until transitions.size) {
+            assertThat(transitions[i].levelHigh).isNotEqualTo(transitions[i - 1].levelHigh)
+            assertThat(transitions[i].offsetNs).isGreaterThan(transitions[i - 1].offsetNs)
+        }
+    }
+
+    @Test
+    fun parseHexBytes_handlesSeparatorsAndRejectsInvalidInput() {
+        assertThat(OpticalBurstEncoder.parseHexBytes("0xDE, AD:be ef"))
+            .isEqualTo(byteArrayOf(0xDE.toByte(), 0xAD.toByte(), 0xBE.toByte(), 0xEF.toByte()))
+        assertThat(OpticalBurstEncoder.parseHexBytes("")).isEmpty()
+        assertThat(OpticalBurstEncoder.parseHexBytes("ABC")).isNull()
+        assertThat(OpticalBurstEncoder.parseHexBytes("ZZ")).isNull()
+    }
+
+    private class DecodedBurst(
+        val profile: OpticalProfile,
+        val payloadBytes: ByteArray,
+        val linkCrcValid: Boolean,
+    )
+
+    private fun decodeThroughRealReceiver(
+        waveform: OpticalBurstWaveform,
+        framePeriodNs: Long = 16_666_667L, // 60 fps camera
+        maxJitterNs: Long = 0L,
+    ): DecodedBurst {
+        val decoder = FourBFiveBDecoder()
+        val framer = OpticalPacketFramer()
+        val rng = Random(12345)
+
+        val leadQuietNs = 250_000_000L
+        val trailQuietNs = 300_000_000L
+        val burstStartNs = 1_000_000_000L + leadQuietNs
+        val endTs = burstStartNs + waveform.totalDurationNs + trailQuietNs
+
+        val jitteredTransitions = waveform.coalescedTransitions().map { t ->
+            val offsetJitter = if (maxJitterNs > 0L) rng.nextLong(-maxJitterNs, maxJitterNs + 1L) else 0L
+            (t.offsetNs + offsetJitter).coerceAtLeast(0L) to t.levelHigh
+        }
+
+        fun levelAtRelNs(relNs: Long): Boolean {
+            if (relNs < 0L || relNs >= waveform.totalDurationNs) return false
+            if (maxJitterNs == 0L) return waveform.levelAt(relNs)
+            var cur = false
+            for ((tNs, lvl) in jitteredTransitions) {
+                if (relNs >= tNs) cur = lvl else break
+            }
+            return cur
+        }
+
+        var validatedProfile: OpticalProfile? = null
+        var completed: FramerEvent.PacketComplete? = null
+
+        var ts = 1_000_000_000L
+        while (ts <= endTs) {
+            val high = levelAtRelNs(ts - burstStartNs)
+            val brightness = if (high) 0.93f else 0.05f
+            when (val ev = decoder.process(ts, brightness)) {
+                is FourBFiveBDecodeEvent.DescriptorValidated -> {
+                    validatedProfile = ev.descriptor.profile
+                }
+                is FourBFiveBDecodeEvent.PayloadSymbol -> {
+                    when (val fe = framer.onSymbol(ev.symbol)) {
+                        is FramerEvent.PacketComplete -> {
+                            completed = fe
+                        }
+                        is FramerEvent.FrameError -> {
+                            throw AssertionError("Framer error: ${fe.reason}")
+                        }
+                        else -> Unit
+                    }
+                }
+                is FourBFiveBDecodeEvent.Failed -> {
+                    if (completed == null) {
+                        throw AssertionError("Decoder failed before packet completion: ${ev.reason}")
+                    }
+                }
+                else -> Unit
+            }
+            ts += framePeriodNs
+        }
+
+        val packet = requireNotNull(completed) { "Receiver did not complete a packet" }
+        val profile = requireNotNull(validatedProfile) { "Receiver did not validate discovery descriptor" }
+        return DecodedBurst(
+            profile = profile,
+            payloadBytes = packet.payloadBytes,
+            linkCrcValid = packet.linkCrcValid,
+        )
+    }
+}
