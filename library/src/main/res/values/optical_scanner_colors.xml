@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="optical_scanner_bg">#0B0E11</color>
+    <color name="optical_scanner_surface_elevated">#1E2630</color>
+    <color name="optical_scanner_surface_hud">#CC0B0E11</color>
+
+    <color name="optical_scanner_text_primary">#E6ECF2</color>
+    <color name="optical_scanner_text_secondary">#AAB6C4</color>
+    <color name="optical_scanner_text_muted">#748496</color>
+
+    <color name="optical_scanner_accent_cyan">#29B6F6</color>
+    <color name="optical_scanner_accent_cyan_on">#001E2C</color>
+    <color name="optical_scanner_accent_amber">#FFB300</color>
+    <color name="optical_scanner_accent_green">#00E676</color>
+    <color name="optical_scanner_accent_coral">#FF5252</color>
+    <color name="optical_scanner_bit_inactive">#455A64</color>
+    <color name="optical_scanner_stroke_subtle">#1FFFFFFF</color>
+</resources>

@@ -1,0 +1,734 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@android:color/black">
+
+    <!-- Clipped Viewfinder Container so PreviewView and BlobOverlayView scale in lockstep -->
+    <FrameLayout
+        android:id="@+id/viewfinder_container"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:clipChildren="true"
+        android:clipToPadding="true"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent">
+
+        <!-- CameraX Viewfinder (TextureView mode enables smooth GPU-synced scale transitions) -->
+        <androidx.camera.view.PreviewView
+            android:id="@+id/preview_view"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            app:implementationMode="compatible"
+            app:scaleType="fillCenter" />
+
+        <!-- Custom Canvas Overlay drawing QR-style viewfinder brackets & optical lane reticles -->
+        <com.dogecoding.android_embedded.inertia.components.optical_output.view.BlobOverlayView
+            android:id="@+id/blob_overlay_view"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+    </FrameLayout>
+
+    <!-- Top HUD Bar -->
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/card_top_hud"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="12dp"
+        android:layout_marginTop="10dp"
+        app:cardBackgroundColor="@color/optical_scanner_surface_hud"
+        app:cardCornerRadius="16dp"
+        app:cardElevation="0dp"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent"
+        app:strokeColor="@color/optical_scanner_stroke_subtle"
+        app:strokeWidth="1dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="10dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageButton
+                    android:id="@+id/btn_back"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="Back"
+                    android:src="@drawable/optical_scanner_ic_arrow_back"
+                    app:tint="@color/optical_scanner_text_primary" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="6dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/tv_scanner_title"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Optical Scanner"
+                        android:textColor="@color/optical_scanner_text_primary"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tv_telemetry_line"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:textColor="@color/optical_scanner_text_secondary"
+                        android:textSize="11sp"
+                        tools:text="60.0 fps (640x480) • SEEK" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/tv_status_badge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="4dp"
+                    android:background="@drawable/optical_scanner_bg_pill_chip"
+                    android:paddingHorizontal="8dp"
+                    android:paddingVertical="4dp"
+                    android:textColor="@color/optical_scanner_accent_cyan"
+                    android:textSize="10sp"
+                    android:textStyle="bold"
+                    tools:text="SCANNING" />
+
+                <!-- Optional host-supplied top-bar action buttons (e.g. Simulate) -->
+                <LinearLayout
+                    android:id="@+id/layout_top_extra_actions"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:visibility="gone" />
+
+                <TextView
+                    android:id="@+id/btn_toggle_debug"
+                    android:layout_width="wrap_content"
+                    android:layout_height="30dp"
+                    android:layout_marginEnd="2dp"
+                    android:background="@drawable/optical_scanner_bg_pill_chip"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:fontFamily="monospace"
+                    android:foreground="?attr/selectableItemBackgroundBorderless"
+                    android:gravity="center"
+                    android:paddingHorizontal="8dp"
+                    android:text="DBG"
+                    android:textColor="@color/optical_scanner_text_secondary"
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
+
+                <ImageButton
+                    android:id="@+id/btn_rotation_lock"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="Lock screen rotation"
+                    android:src="@drawable/optical_scanner_ic_screen_lock_rotation"
+                    app:tint="@color/optical_scanner_accent_cyan" />
+
+                <ImageButton
+                    android:id="@+id/btn_toggle_controls"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="Optical settings"
+                    android:src="@drawable/optical_scanner_ic_tune"
+                    app:tint="@color/optical_scanner_text_primary" />
+            </LinearLayout>
+
+            <!-- Live Optical Burst Progress Bar (shown during SIGNAL_DETECTED / RECEIVING) -->
+            <ProgressBar
+                android:id="@+id/progress_burst"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="6dp"
+                android:layout_marginTop="8dp"
+                android:progressTint="@color/optical_scanner_accent_amber"
+                android:visibility="gone" />
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+
+    <!-- Live Scanner Status Pill -->
+    <TextView
+        android:id="@+id/tv_scan_prompt"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="16dp"
+        android:layout_marginTop="8dp"
+        android:background="@drawable/optical_scanner_bg_pill_chip"
+        android:gravity="center"
+        android:paddingHorizontal="14dp"
+        android:paddingVertical="6dp"
+        android:text="Point at LEDs — scanning automatically"
+        android:textColor="@color/optical_scanner_text_primary"
+        android:textSize="12sp"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/card_top_hud" />
+
+    <!-- Sliding Event Notification Banner -->
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/card_slide_notification"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="16dp"
+        android:layout_marginTop="8dp"
+        android:alpha="0"
+        android:elevation="12dp"
+        android:visibility="gone"
+        app:cardBackgroundColor="#EE0D1522"
+        app:cardCornerRadius="14dp"
+        app:cardElevation="10dp"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/card_top_hud"
+        app:strokeColor="@color/optical_scanner_accent_amber"
+        app:strokeWidth="1.5dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="0dp"
+            android:paddingEnd="12dp">
+
+            <View
+                android:id="@+id/view_notif_accent"
+                android:layout_width="5dp"
+                android:layout_height="match_parent"
+                android:minHeight="48dp"
+                android:background="@color/optical_scanner_accent_amber" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical"
+                android:paddingHorizontal="12dp"
+                android:paddingVertical="9dp">
+
+                <TextView
+                    android:id="@+id/tv_notif_title"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:textColor="@color/optical_scanner_text_primary"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    tools:text="CRC Failed" />
+
+                <TextView
+                    android:id="@+id/tv_notif_detail"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:ellipsize="end"
+                    android:fontFamily="monospace"
+                    android:maxLines="2"
+                    android:textColor="@color/optical_scanner_text_secondary"
+                    android:textSize="11sp"
+                    tools:text="Link CRC mismatch — retrying" />
+            </LinearLayout>
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+
+    <!-- Live Optical Debug Mode HUD -->
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/card_debug_hud"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="12dp"
+        android:layout_marginTop="6dp"
+        android:visibility="gone"
+        app:cardBackgroundColor="#CC0A0F1A"
+        app:cardCornerRadius="12dp"
+        app:cardElevation="0dp"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/tv_scan_prompt"
+        app:layout_goneMarginTop="6dp"
+        app:strokeColor="@color/optical_scanner_accent_amber"
+        app:strokeWidth="1dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="10dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/tv_debug_header"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:fontFamily="monospace"
+                    android:textColor="@color/optical_scanner_accent_amber"
+                    android:textSize="10sp"
+                    android:textStyle="bold"
+                    tools:text="DBG • 60.0fps dt=16.7ms rot=90°" />
+
+                <TextView
+                    android:id="@+id/btn_debug_copy"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:background="@drawable/optical_scanner_bg_pill_chip"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:fontFamily="monospace"
+                    android:paddingHorizontal="7dp"
+                    android:paddingVertical="3dp"
+                    android:text="COPY"
+                    android:textColor="@color/optical_scanner_accent_cyan"
+                    android:textSize="9sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btn_debug_clear"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="4dp"
+                    android:background="@drawable/optical_scanner_bg_pill_chip"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:fontFamily="monospace"
+                    android:paddingHorizontal="7dp"
+                    android:paddingVertical="3dp"
+                    android:text="CLR"
+                    android:textColor="@color/optical_scanner_text_secondary"
+                    android:textSize="9sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tv_debug_track_adapt"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:fontFamily="monospace"
+                android:textColor="@color/optical_scanner_accent_green"
+                android:textSize="10sp"
+                tools:text="TRK: SEEK | AUTO(EST 5..190 t=97)" />
+
+            <TextView
+                android:id="@+id/tv_debug_live_bytes"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:fontFamily="monospace"
+                android:textColor="@color/optical_scanner_text_primary"
+                android:textSize="10sp"
+                tools:text="LIVE lanes=0x0 | 4pts grps=0 bit=0/5" />
+
+            <TextView
+                android:id="@+id/tv_debug_fwd_stream"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:fontFamily="monospace"
+                android:maxLines="2"
+                android:textColor="@color/optical_scanner_accent_cyan"
+                android:textSize="10sp"
+                tools:text="FWD [ARMED g0]: -" />
+
+            <TextView
+                android:id="@+id/tv_debug_rev_stream"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:fontFamily="monospace"
+                android:maxLines="2"
+                android:textColor="@color/optical_scanner_accent_green"
+                android:textSize="10sp"
+                tools:text="REV [ARMED g0]: -" />
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+
+    <!-- Collapsible Optical Settings Panel -->
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/card_controls_panel"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="12dp"
+        android:layout_marginTop="8dp"
+        android:visibility="gone"
+        app:cardBackgroundColor="@color/optical_scanner_surface_hud"
+        app:cardCornerRadius="16dp"
+        app:cardElevation="0dp"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/card_debug_hud"
+        app:strokeColor="@color/optical_scanner_stroke_subtle"
+        app:strokeWidth="1dp">
+
+        <androidx.core.widget.NestedScrollView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:maxHeight="300dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="12dp">
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switch_dampened_capture"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:checked="true"
+                    android:text="Dampened Capture (Min ISO + Shutter)"
+                    android:textColor="@color/optical_scanner_text_primary"
+                    android:textSize="12sp" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switch_auto_track"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:checked="true"
+                    android:text="Auto-Track Strip (1D Visual)"
+                    android:textColor="@color/optical_scanner_text_primary"
+                    android:textSize="12sp" />
+
+                <!-- Only relevant when Auto-Track is turned OFF -->
+                <LinearLayout
+                    android:id="@+id/layout_manual_guide_orientation"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="Manual Guide Orientation"
+                        android:textColor="@color/optical_scanner_text_secondary"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <com.google.android.material.chip.ChipGroup
+                        android:id="@+id/chip_group_rx_layout"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        app:selectionRequired="true"
+                        app:singleSelection="true">
+
+                        <com.google.android.material.chip.Chip
+                            android:id="@+id/chip_rx_horizontal"
+                            style="@style/Widget.Material3.Chip.Filter"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Horizontal Strip" />
+
+                        <com.google.android.material.chip.Chip
+                            android:id="@+id/chip_rx_vertical"
+                            style="@style/Widget.Material3.Chip.Filter"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Vertical Strip" />
+                    </com.google.android.material.chip.ChipGroup>
+                </LinearLayout>
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="Strip Lane Order"
+                    android:textColor="@color/optical_scanner_text_secondary"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+
+                <com.google.android.material.chip.ChipGroup
+                    android:id="@+id/chip_group_bit_order"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    app:selectionRequired="true"
+                    app:singleSelection="true">
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chip_order_auto"
+                        style="@style/Widget.Material3.Chip.Filter"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Auto (Both)" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chip_order_fwd"
+                        style="@style/Widget.Material3.Chip.Filter"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="0→N (Fwd)" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chip_order_rev"
+                        style="@style/Widget.Material3.Chip.Filter"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="N→0 (Rev)" />
+                </com.google.android.material.chip.ChipGroup>
+            </LinearLayout>
+        </androidx.core.widget.NestedScrollView>
+    </com.google.android.material.card.MaterialCardView>
+
+    <!-- Floating Zoom Indicator Toast -->
+    <TextView
+        android:id="@+id/tv_zoom_toast"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="14dp"
+        android:alpha="0"
+        android:background="@drawable/optical_scanner_bg_pill_chip"
+        android:fontFamily="monospace"
+        android:paddingHorizontal="14dp"
+        android:paddingVertical="5dp"
+        android:textColor="@color/optical_scanner_accent_cyan"
+        android:textSize="14sp"
+        android:textStyle="bold"
+        android:visibility="gone"
+        app:layout_constraintBottom_toTopOf="@id/layout_bottom_hud"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        tools:text="2×"
+        tools:visibility="visible" />
+
+    <!-- Bottom User Controls Zone: Host Capture Card Slot + Zoom Bar + Shutter Bar + Live Strip -->
+    <LinearLayout
+        android:id="@+id/layout_bottom_hud"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="12dp"
+        android:layout_marginBottom="12dp"
+        android:orientation="vertical"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent">
+
+        <!-- Optional host-supplied capture summary card slot -->
+        <FrameLayout
+            android:id="@+id/layout_capture_card_slot"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:visibility="gone" />
+
+        <!-- Discrete Integer Zoom Selector Pill Bar (1x, 2x, 3x, 4x) -->
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/card_zoom_selector"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginBottom="8dp"
+            android:visibility="gone"
+            app:cardBackgroundColor="@color/optical_scanner_surface_hud"
+            app:cardCornerRadius="999dp"
+            app:cardElevation="0dp"
+            app:strokeColor="@color/optical_scanner_stroke_subtle"
+            app:strokeWidth="1dp"
+            tools:visibility="visible">
+
+            <FrameLayout
+                android:id="@+id/layout_zoom_track"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:padding="3dp">
+
+                <View
+                    android:id="@+id/view_zoom_indicator"
+                    android:layout_width="44dp"
+                    android:layout_height="match_parent"
+                    android:background="@drawable/optical_scanner_bg_zoom_indicator" />
+
+                <LinearLayout
+                    android:id="@+id/layout_zoom_buttons"
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal" />
+            </FrameLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Everyday On-Screen Shutter / Exposure Slider Bar -->
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/card_shutter_bar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            app:cardBackgroundColor="@color/optical_scanner_surface_hud"
+            app:cardCornerRadius="16dp"
+            app:cardElevation="0dp"
+            app:strokeColor="@color/optical_scanner_stroke_subtle"
+            app:strokeWidth="1dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="12dp"
+                android:paddingVertical="2dp">
+
+                <LinearLayout
+                    android:layout_width="58dp"
+                    android:layout_height="wrap_content"
+                    android:gravity="start|center_vertical"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/tv_shutter_value"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:text="2.50ms"
+                        android:textColor="@color/optical_scanner_text_primary"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tv_shutter_iso"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:textColor="@color/optical_scanner_text_muted"
+                        android:textSize="9sp"
+                        tools:text="ISO 50" />
+                </LinearLayout>
+
+                <com.google.android.material.slider.Slider
+                    android:id="@+id/slider_exposure"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="4dp"
+                    android:layout_weight="1"
+                    android:stepSize="1.0"
+                    android:value="5.0"
+                    android:valueFrom="0.0"
+                    android:valueTo="16.0"
+                    app:haloRadius="14dp"
+                    app:labelBehavior="gone"
+                    app:thumbColor="@color/optical_scanner_accent_cyan"
+                    app:thumbRadius="7dp"
+                    app:tickVisible="false"
+                    app:trackColorActive="@color/optical_scanner_accent_cyan"
+                    app:trackColorInactive="@color/optical_scanner_surface_elevated"
+                    app:trackHeight="3dp" />
+
+                <TextView
+                    android:id="@+id/btn_shutter_auto"
+                    android:layout_width="wrap_content"
+                    android:layout_height="26dp"
+                    android:background="@drawable/optical_scanner_bg_zoom_indicator"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:fontFamily="monospace"
+                    android:foreground="?attr/selectableItemBackgroundBorderless"
+                    android:gravity="center"
+                    android:paddingHorizontal="9dp"
+                    android:text="AUTO"
+                    android:textColor="@color/optical_scanner_accent_cyan_on"
+                    android:textSize="9.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Live Lane Indicator Strip -->
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            app:cardBackgroundColor="@color/optical_scanner_surface_hud"
+            app:cardCornerRadius="16dp"
+            app:cardElevation="0dp"
+            app:strokeColor="@color/optical_scanner_stroke_subtle"
+            app:strokeWidth="1dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="8dp">
+
+                <LinearLayout
+                    android:id="@+id/layout_bit_strip"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:orientation="horizontal" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+    </LinearLayout>
+
+    <!-- Camera Permission Overlay -->
+    <LinearLayout
+        android:id="@+id/layout_permission_overlay"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:background="@color/optical_scanner_bg"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:padding="32dp"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent">
+
+        <ImageView
+            android:layout_width="56dp"
+            android:layout_height="56dp"
+            android:contentDescription="@null"
+            android:src="@drawable/optical_scanner_ic_camera"
+            app:tint="@color/optical_scanner_accent_cyan" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="Camera Permission Required"
+            android:textColor="@color/optical_scanner_text_primary"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tv_permission_rationale"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:gravity="center"
+            android:text="This app uses the rear camera at 60 fps to automatically detect and decode optical output packets."
+            android:textColor="@color/optical_scanner_text_secondary"
+            android:textSize="13sp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_grant_camera"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="Grant Camera Permission"
+            android:textColor="@color/optical_scanner_accent_cyan_on"
+            app:backgroundTint="@color/optical_scanner_accent_cyan" />
+    </LinearLayout>
+
+</androidx.constraintlayout.widget.ConstraintLayout>
