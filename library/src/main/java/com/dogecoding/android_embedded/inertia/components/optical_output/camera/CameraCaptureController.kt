@@ -1,29 +1,21 @@
 package com.dogecoding.android_embedded.inertia.components.optical_output.camera
 
 import android.content.Context
-import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCaptureSession
-import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
-import android.hardware.camera2.params.TonemapCurve
 import android.os.Build
 import android.util.Log
 import android.util.Range
 import android.util.Size
 import androidx.annotation.OptIn
-import androidx.camera.camera2.interop.Camera2CameraControl
-import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.Camera2Interop
-import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
-import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
-import androidx.camera.core.SurfaceOrientedMeteringPointFactory
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -34,15 +26,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import kotlin.math.abs
-import kotlin.math.atan2
-import kotlin.math.ceil
-import kotlin.math.floor
-import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
 
 /**
  * Manages the CameraX lifecycle for high-FPS (`> 60 fps` when supported, else `60 fps`) dampened
@@ -60,6 +48,8 @@ class CameraCaptureController(
     private val _telemetry = MutableStateFlow(CameraTelemetry())
     val telemetry: StateFlow<CameraTelemetry> = _telemetry.asStateFlow()
 
+    private val exposureController = CameraExposureController(_telemetry)
+
     private var boundCamera: Camera? = null
     private var gyroTracker: GyroMotionTracker? = null
 
@@ -70,57 +60,6 @@ class CameraCaptureController(
     private var viewportHeight: Int = 0
 
     @Volatile
-    private var isAeLocked: Boolean = false
-
-    @Volatile
-    private var currentEvIndex: Int = 0
-
-    @Volatile
-    private var supportsManualSensor: Boolean = false
-
-    @Volatile
-    private var manualExposureActive: Boolean = false
-
-    @Volatile
-    private var hardwareIsoRange: Range<Int> = Range(0, 0)
-
-    @Volatile
-    private var hardwareExpRangeNs: Range<Long> = Range(0L, 0L)
-
-    @Volatile
-    private var currentIso: Int = 0
-
-    @Volatile
-    private var currentExposureTimeNs: Long = CameraConfig.DEFAULT_MANUAL_EXPOSURE_NS
-
-    @Volatile
-    private var appliedFpsRange: Range<Int>? = null
-
-    @Volatile
-    private var targetFrameDurationNs: Long = 16_666_667L
-
-    @Volatile
-    private var fixedManualTonemapCurve: TonemapCurve? = null
-
-    @Volatile
-    private var supportsAwbDaylight: Boolean = false
-
-    @Volatile
-    private var supportsAwbLock: Boolean = false
-
-    @Volatile
-    private var supportsPostRawBoost: Boolean = false
-
-    @Volatile
-    private var supportsSceneModeDisabled: Boolean = false
-
-    @Volatile
-    private var preferredNoiseReductionMode: Int? = null
-
-    @Volatile
-    private var supportsEdgeModeOff: Boolean = false
-
-    @Volatile
     private var currentZoomFactor: Int = CameraConfig.DEFAULT_ZOOM_FACTOR
 
     @Volatile
@@ -128,18 +67,6 @@ class CameraCaptureController(
 
     @Volatile
     private var lastConfirmedZoomRatio: Float = 1f
-
-    @Volatile
-    private var autoExposureRangingEnabled: Boolean = true
-
-    @Volatile
-    private var currentAutoExposureStepIndex: Int = DEFAULT_AUTO_EXPOSURE_STEP_INDEX
-
-    @Volatile
-    private var lastAutoRangingStepNs: Long = 0L
-
-    @Volatile
-    private var lastAutoRangingBlockedNs: Long = 0L
 
     @Volatile
     private var lastLoggedCaptureSummary: String? = null
@@ -170,7 +97,7 @@ class CameraCaptureController(
                     _telemetry.update { it.copy(confirmedZoomRatio = zoomRatio) }
                 }
             }
-            val zoomStr = zoomRatio?.let { String.format(java.util.Locale.US, "%.2f", it) } ?: "?"
+            val zoomStr = zoomRatio?.let { String.format(Locale.US, "%.2f", it) } ?: "?"
             val summary = "aeMode=$aeMode expUs=$expUs iso=$iso frameDurUs=$frameDurUs tonemap=$tonemapMode awb=$awbMode postRaw=$postRaw nr=$nrMode edge=$edgeMode zoom=$zoomStr"
             if (summary != lastLoggedCaptureSummary) {
                 lastLoggedCaptureSummary = summary
@@ -199,22 +126,21 @@ class CameraCaptureController(
             val cameraProvider = ProcessCameraProvider.getInstance(appContext).await()
             val cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
 
-            val selectedFpsRange = selectBestFpsRange(
+            val selectedFpsRange = CameraStreamSelector.selectBestFpsRange(
                 cameraProvider = cameraProvider,
                 cameraSelector = cameraSelector,
                 config = config,
             )
-            appliedFpsRange = selectedFpsRange
             val effectiveFps = (selectedFpsRange?.upper ?: config.targetFps).coerceAtLeast(30)
-            targetFrameDurationNs = 1_000_000_000L / effectiveFps.toLong()
+            val targetFrameDurationNs = 1_000_000_000L / effectiveFps.toLong()
             Log.i(
                 TAG,
                 "Selected FPS range=$selectedFpsRange effectiveFps=$effectiveFps targetFrameDurationNs=$targetFrameDurationNs",
             )
 
-            calibrateGyroFov(cameraProvider, cameraSelector, gyro)
+            CameraStreamSelector.calibrateGyroFov(cameraProvider, cameraSelector, gyro)
 
-            val targetAspectRatio = selectPreferredAnalysisAspectRatio(
+            val targetAspectRatio = CameraStreamSelector.selectPreferredAnalysisAspectRatio(
                 cameraProvider = cameraProvider,
                 cameraSelector = cameraSelector,
                 config = config,
@@ -229,7 +155,7 @@ class CameraCaptureController(
                 .setAspectRatioStrategy(aspectStrategy)
             if (targetAspectRatio != null) {
                 previewSelectorBuilder.setResolutionFilter { supportedSizes, _ ->
-                    val ranked = rankPreviewSizesForAspect(
+                    val ranked = CameraStreamSelector.rankPreviewSizesForAspect(
                         supportedSizes = supportedSizes,
                         targetAspectRatio = targetAspectRatio,
                     )
@@ -254,7 +180,7 @@ class CameraCaptureController(
             val resolutionSelector = ResolutionSelector.Builder()
                 .setAspectRatioStrategy(aspectStrategy)
                 .setResolutionFilter { supportedSizes, _ ->
-                    val ranked = rankAnalysisSizes(
+                    val ranked = CameraStreamSelector.rankAnalysisSizes(
                         supportedSizes = supportedSizes,
                         targetShortSidePx = min(config.analysisWidth, config.analysisHeight),
                     )
@@ -310,107 +236,24 @@ class CameraCaptureController(
                 "Bound streams: preview=${preview.resolutionInfo?.resolution} analysis=${imageAnalysis.resolutionInfo?.resolution}",
             )
             boundCamera = camera
-            isAeLocked = false
 
-            val c2Info = Camera2CameraInfo.from(camera.cameraInfo)
-            val capabilities = c2Info.getCameraCharacteristic(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
-            val aeModes = c2Info.getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_MODES)
-            val isoRange = c2Info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
-            val expRange = c2Info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
-            val tonemapModes = c2Info.getCameraCharacteristic(CameraCharacteristics.TONEMAP_AVAILABLE_TONE_MAP_MODES)
-            val maxCurvePoints = c2Info.getCameraCharacteristic(CameraCharacteristics.TONEMAP_MAX_CURVE_POINTS) ?: 0
-            val awbModes = c2Info.getCameraCharacteristic(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES)
-            val awbLockAvail = c2Info.getCameraCharacteristic(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE) == true
-            val postRawRange = c2Info.getCameraCharacteristic(CameraCharacteristics.CONTROL_POST_RAW_SENSITIVITY_BOOST_RANGE)
-            val sceneModes = c2Info.getCameraCharacteristic(CameraCharacteristics.CONTROL_AVAILABLE_SCENE_MODES)
-            val nrModes = c2Info.getCameraCharacteristic(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES)
-            val edgeModes = c2Info.getCameraCharacteristic(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES)
-
-            val hasContrastCurve = tonemapModes?.contains(CaptureRequest.TONEMAP_MODE_CONTRAST_CURVE) == true
-            fixedManualTonemapCurve = if (hasContrastCurve) {
-                val pts = buildFixedGammaCurvePoints(
-                    maxCurvePoints = maxCurvePoints,
-                    gamma = MANUAL_TONEMAP_GAMMA,
-                )
-                TonemapCurve(pts, pts, pts)
-            } else {
-                null
-            }
-            supportsAwbDaylight = awbModes?.contains(CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT) == true
-            supportsAwbLock = awbLockAvail
-            supportsPostRawBoost = postRawRange != null && 100 in postRawRange.lower..postRawRange.upper
-            supportsSceneModeDisabled = sceneModes?.contains(CaptureRequest.CONTROL_SCENE_MODE_DISABLED) == true
-            preferredNoiseReductionMode = when {
-                nrModes?.contains(CaptureRequest.NOISE_REDUCTION_MODE_OFF) == true ->
-                    CaptureRequest.NOISE_REDUCTION_MODE_OFF
-                nrModes?.contains(CaptureRequest.NOISE_REDUCTION_MODE_MINIMAL) == true ->
-                    CaptureRequest.NOISE_REDUCTION_MODE_MINIMAL
-                else -> null
-            }
-            supportsEdgeModeOff = edgeModes?.contains(CaptureRequest.EDGE_MODE_OFF) == true
-
-            val hasManual = capabilities?.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR) == true &&
-                aeModes?.contains(CaptureRequest.CONTROL_AE_MODE_OFF) == true &&
-                isoRange != null &&
-                expRange != null
-
-            supportsManualSensor = hasManual
-            hardwareIsoRange = isoRange ?: Range(0, 0)
-            hardwareExpRangeNs = expRange ?: Range(0L, 0L)
-
-            val exposureState = camera.cameraInfo.exposureState
-            val evRange = if (exposureState.isExposureCompensationSupported) {
-                exposureState.exposureCompensationRange
-            } else {
-                Range(0, 0)
-            }
-
-            val targetEv = if (config.autoNegativeEvBias && exposureState.isExposureCompensationSupported && evRange.lower < 0) {
-                evRange.lower
-            } else {
-                config.exposureCompensationIndex
-            }
-            val clampedEv = targetEv.coerceIn(evRange.lower, evRange.upper)
-            currentEvIndex = clampedEv
-
-            if (hasManual && config.manualExposureEnabled) {
-                manualExposureActive = true
-                currentIso = hardwareIsoRange.lower
-                val maxSafeShutterNs = min(hardwareExpRangeNs.upper, targetFrameDurationNs)
-                currentExposureTimeNs = config.manualExposureTimeNs.coerceIn(
-                    hardwareExpRangeNs.lower,
-                    max(hardwareExpRangeNs.lower, maxSafeShutterNs),
-                )
-                autoExposureRangingEnabled = (config.manualExposureTimeNs == CameraConfig.DEFAULT_MANUAL_EXPOSURE_NS)
-                currentAutoExposureStepIndex = DEFAULT_AUTO_EXPOSURE_STEP_INDEX
-                lastAutoRangingStepNs = 0L
-                lastAutoRangingBlockedNs = 0L
-                applyManualSensorOptions(camera)
-                Log.i(
-                    TAG,
-                    "Manual sensor exposure active: iso=$currentIso shutterUs=${currentExposureTimeNs / 1000L} frameDurUs=${targetFrameDurationNs / 1000L} autoRange=$autoExposureRangingEnabled",
-                )
-            } else {
-                manualExposureActive = false
-                currentIso = hardwareIsoRange.lower
-                currentExposureTimeNs = config.manualExposureTimeNs
-                applyAutoExposureOptions(camera, evIndex = clampedEv, aeLocked = false, startCenterMetering = true)
-                Log.i(
-                    TAG,
-                    "Auto-exposure fallback active: hasManual=$hasManual ev=$clampedEv",
-                )
-            }
+            val exposureInit = exposureController.initializeForBoundCamera(
+                camera = camera,
+                config = config,
+                selectedFpsRange = selectedFpsRange,
+                targetFrameDurationNs = targetFrameDurationNs,
+            )
 
             val zoomStateValue = camera.cameraInfo.zoomState.value
             val minZoom = zoomStateValue?.minZoomRatio ?: 1f
             val maxZoom = zoomStateValue?.maxZoomRatio ?: 1f
-            val intZooms = computeAvailableIntegerZooms(
+            val intZooms = CameraStreamSelector.computeAvailableIntegerZooms(
                 minZoomRatio = minZoom,
                 maxZoomRatio = maxZoom,
                 maxCap = CameraConfig.MAX_INTEGER_ZOOM,
             )
             availableIntegerZooms = intZooms
-            val initialZoom = nearestIntegerZoom(config.zoomFactor.toFloat(), intZooms)
+            val initialZoom = CameraStreamSelector.nearestIntegerZoom(config.zoomFactor.toFloat(), intZooms)
             currentZoomFactor = initialZoom
             lastConfirmedZoomRatio = initialZoom.toFloat()
             gyro.setZoomRatio(initialZoom.toFloat())
@@ -436,16 +279,16 @@ class CameraCaptureController(
                     appliedFpsRange = selectedFpsRange,
                     supports60Fps = selectedFpsRange != null && selectedFpsRange.upper >= 60,
                     supportsHighFps = selectedFpsRange != null && selectedFpsRange.upper > 60,
-                    supportsManualExposure = hasManual,
-                    manualExposureActive = manualExposureActive,
-                    autoExposureRangingActive = manualExposureActive && autoExposureRangingEnabled,
-                    currentExposureTimeNs = currentExposureTimeNs,
-                    exposureTimeRangeNs = hardwareExpRangeNs,
-                    currentIso = currentIso,
-                    isoRange = hardwareIsoRange,
-                    exposureCompensationRange = evRange,
-                    currentExposureCompensationIndex = clampedEv,
-                    exposureLocked = manualExposureActive,
+                    supportsManualExposure = exposureInit.supportsManualExposure,
+                    manualExposureActive = exposureInit.manualExposureActive,
+                    autoExposureRangingActive = exposureInit.autoExposureRangingActive,
+                    currentExposureTimeNs = exposureInit.currentExposureTimeNs,
+                    exposureTimeRangeNs = exposureInit.exposureTimeRangeNs,
+                    currentIso = exposureInit.currentIso,
+                    isoRange = exposureInit.isoRange,
+                    exposureCompensationRange = exposureInit.exposureCompensationRange,
+                    currentExposureCompensationIndex = exposureInit.currentExposureCompensationIndex,
+                    exposureLocked = exposureInit.manualExposureActive,
                     zoomFactor = initialZoom,
                     availableZoomFactors = intZooms,
                     confirmedZoomRatio = initialZoom.toFloat(),
@@ -463,315 +306,43 @@ class CameraCaptureController(
         }
     }
 
-    @OptIn(ExperimentalCamera2Interop::class)
-    fun setManualExposureEnabled(enabled: Boolean) {
-        val camera = boundCamera ?: return
-        val wantManual = enabled && supportsManualSensor
-        if (manualExposureActive == wantManual) return
-        manualExposureActive = wantManual
-        if (wantManual) {
-            autoExposureRangingEnabled = true
-            currentAutoExposureStepIndex = DEFAULT_AUTO_EXPOSURE_STEP_INDEX
-            lastAutoRangingStepNs = 0L
-            lastAutoRangingBlockedNs = 0L
-            val (expNs, iso) = resolveExposureStep(
-                stepIndex = currentAutoExposureStepIndex,
-                minIso = hardwareIsoRange.lower,
-                maxIso = hardwareIsoRange.upper,
-                minExpNs = hardwareExpRangeNs.lower,
-                maxExpNs = hardwareExpRangeNs.upper,
-                targetFrameDurationNs = targetFrameDurationNs,
-            )
-            currentExposureTimeNs = expNs
-            currentIso = iso
-            applyManualSensorOptions(camera)
-            _telemetry.update {
-                it.copy(
-                    manualExposureActive = true,
-                    autoExposureRangingActive = true,
-                    currentIso = currentIso,
-                    currentExposureTimeNs = currentExposureTimeNs,
-                    exposureLocked = true,
-                )
-            }
-        } else {
-            isAeLocked = false
-            applyAutoExposureOptions(camera, evIndex = currentEvIndex, aeLocked = false, startCenterMetering = true)
-            _telemetry.update {
-                it.copy(
-                    manualExposureActive = false,
-                    autoExposureRangingActive = false,
-                    exposureLocked = false,
-                )
-            }
-        }
-    }
+    fun setManualExposureEnabled(enabled: Boolean) =
+        exposureController.setManualExposureEnabled(boundCamera, enabled)
 
-    @OptIn(ExperimentalCamera2Interop::class)
-    fun resetAutoExposureRanging() {
-        val camera = boundCamera ?: return
-        if (!supportsManualSensor) return
-        manualExposureActive = true
-        autoExposureRangingEnabled = true
-        currentAutoExposureStepIndex = DEFAULT_AUTO_EXPOSURE_STEP_INDEX
-        lastAutoRangingStepNs = 0L
-        lastAutoRangingBlockedNs = 0L
-        val (expNs, iso) = resolveExposureStep(
-            stepIndex = currentAutoExposureStepIndex,
-            minIso = hardwareIsoRange.lower,
-            maxIso = hardwareIsoRange.upper,
-            minExpNs = hardwareExpRangeNs.lower,
-            maxExpNs = hardwareExpRangeNs.upper,
-            targetFrameDurationNs = targetFrameDurationNs,
-        )
-        currentExposureTimeNs = expNs
-        currentIso = iso
-        applyManualSensorOptions(camera)
-        _telemetry.update {
-            it.copy(
-                manualExposureActive = true,
-                autoExposureRangingActive = true,
-                currentExposureTimeNs = expNs,
-                currentIso = iso,
-                exposureLocked = true,
-            )
-        }
-    }
+    fun resetAutoExposureRanging() =
+        exposureController.resetAutoExposureRanging(boundCamera)
 
-    @OptIn(ExperimentalCamera2Interop::class)
-    fun setManualExposureTimeNs(exposureTimeNs: Long) {
-        setManualExposure(exposureTimeNs = exposureTimeNs, iso = hardwareIsoRange.lower)
-    }
+    fun setManualExposureTimeNs(exposureTimeNs: Long) =
+        exposureController.setManualExposureTimeNs(boundCamera, exposureTimeNs)
 
-    @OptIn(ExperimentalCamera2Interop::class)
-    fun setManualExposure(exposureTimeNs: Long, iso: Int) {
-        val camera = boundCamera ?: return
-        if (!supportsManualSensor) return
-        autoExposureRangingEnabled = false
-        val maxSafeShutterNs = min(hardwareExpRangeNs.upper, targetFrameDurationNs)
-        val clampedNs = exposureTimeNs.coerceIn(
-            hardwareExpRangeNs.lower,
-            max(hardwareExpRangeNs.lower, maxSafeShutterNs),
-        )
-        val clampedIso = iso.coerceIn(
-            hardwareIsoRange.lower,
-            max(hardwareIsoRange.lower, hardwareIsoRange.upper),
-        )
-        currentExposureTimeNs = clampedNs
-        currentIso = clampedIso
-        if (!manualExposureActive) {
-            manualExposureActive = true
-        }
-        applyManualSensorOptions(camera)
-        _telemetry.update {
-            it.copy(
-                manualExposureActive = true,
-                autoExposureRangingActive = false,
-                currentExposureTimeNs = clampedNs,
-                currentIso = clampedIso,
-                exposureLocked = true,
-            )
-        }
-    }
+    fun setManualExposure(exposureTimeNs: Long, iso: Int) =
+        exposureController.setManualExposure(boundCamera, exposureTimeNs, iso)
 
-    @OptIn(ExperimentalCamera2Interop::class)
-    fun setManualExposurePreset(presetIndex: Int) {
-        if (!supportsManualSensor) return
-        val (expNs, iso) = CameraConfig.resolveManualExposurePreset(
-            presetIndex = presetIndex,
-            minIso = hardwareIsoRange.lower,
-            maxIso = hardwareIsoRange.upper,
-            minExpNs = hardwareExpRangeNs.lower,
-            maxExpNs = hardwareExpRangeNs.upper,
-            targetFrameDurationNs = targetFrameDurationNs,
-        )
-        setManualExposure(exposureTimeNs = expNs, iso = iso)
-    }
+    fun setManualExposurePreset(presetIndex: Int) =
+        exposureController.setManualExposurePreset(boundCamera, presetIndex)
 
-    @OptIn(ExperimentalCamera2Interop::class)
     fun updateSeekExposureHint(
         framePeakNorm: Float,
         frameMedianNorm: Float,
         allowAdjust: Boolean,
         timestampNs: Long,
-    ) {
-        val camera = boundCamera ?: return
-        if (!manualExposureActive || !supportsManualSensor || !autoExposureRangingEnabled) return
-        if (!allowAdjust) {
-            lastAutoRangingBlockedNs = timestampNs
-            return
-        }
-        if (lastAutoRangingBlockedNs > 0L &&
-            timestampNs - lastAutoRangingBlockedNs < AUTO_RANGING_QUIET_AFTER_LOCK_NS
-        ) {
-            return
-        }
-        if (lastAutoRangingStepNs > 0L &&
-            timestampNs - lastAutoRangingStepNs < AUTO_RANGING_STEP_INTERVAL_NS
-        ) {
-            return
-        }
+    ) = exposureController.updateSeekExposureHint(
+        camera = boundCamera,
+        framePeakNorm = framePeakNorm,
+        frameMedianNorm = frameMedianNorm,
+        allowAdjust = allowAdjust,
+        timestampNs = timestampNs,
+    )
 
-        val nextStep = chooseNextAutoExposureStep(
-            currentIndex = currentAutoExposureStepIndex,
-            framePeakNorm = framePeakNorm,
-            frameMedianNorm = frameMedianNorm,
-        )
-        if (nextStep == currentAutoExposureStepIndex) return
+    fun setExposureLocked(locked: Boolean) =
+        exposureController.setExposureLocked(boundCamera, locked)
 
-        val (nextExpNs, nextIso) = resolveExposureStep(
-            stepIndex = nextStep,
-            minIso = hardwareIsoRange.lower,
-            maxIso = hardwareIsoRange.upper,
-            minExpNs = hardwareExpRangeNs.lower,
-            maxExpNs = hardwareExpRangeNs.upper,
-            targetFrameDurationNs = targetFrameDurationNs,
-        )
-        currentAutoExposureStepIndex = nextStep
-        lastAutoRangingStepNs = timestampNs
-        if (nextExpNs == currentExposureTimeNs && nextIso == currentIso) return
-
-        currentExposureTimeNs = nextExpNs
-        currentIso = nextIso
-        applyManualSensorOptions(camera)
-        Log.i(
-            TAG,
-            String.format(
-                java.util.Locale.US,
-                "Auto-ranging manual exposure (seek): step=%d shutterUs=%d iso=%d (peak=%.2f med=%.2f)",
-                nextStep,
-                nextExpNs / 1_000L,
-                nextIso,
-                framePeakNorm,
-                frameMedianNorm,
-            ),
-        )
-        _telemetry.update {
-            it.copy(
-                currentExposureTimeNs = nextExpNs,
-                currentIso = nextIso,
-            )
-        }
-    }
-
-    @OptIn(ExperimentalCamera2Interop::class)
-    fun setExposureLocked(locked: Boolean) {
-        if (manualExposureActive) return
-        if (isAeLocked == locked) return
-        val camera = boundCamera ?: return
-        isAeLocked = locked
-        applyAutoExposureOptions(camera, evIndex = currentEvIndex, aeLocked = locked, startCenterMetering = false)
-        _telemetry.update { it.copy(exposureLocked = locked) }
-    }
-
-    @OptIn(ExperimentalCamera2Interop::class)
-    private fun applyManualSensorOptions(camera: Camera) {
-        try {
-            val frameDuration = max(targetFrameDurationNs, currentExposureTimeNs)
-            val builder = CaptureRequestOptions.Builder()
-                .setCaptureRequestOption(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
-                .setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
-                .setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
-                .setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, currentIso)
-                .setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, currentExposureTimeNs)
-                .setCaptureRequestOption(CaptureRequest.SENSOR_FRAME_DURATION, frameDuration)
-            fixedManualTonemapCurve?.let { curve ->
-                builder.setCaptureRequestOption(
-                    CaptureRequest.TONEMAP_MODE,
-                    CaptureRequest.TONEMAP_MODE_CONTRAST_CURVE,
-                )
-                builder.setCaptureRequestOption(CaptureRequest.TONEMAP_CURVE, curve)
-            }
-            if (supportsAwbDaylight) {
-                builder.setCaptureRequestOption(
-                    CaptureRequest.CONTROL_AWB_MODE,
-                    CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT,
-                )
-            } else if (supportsAwbLock) {
-                builder.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_LOCK, true)
-            }
-            if (supportsPostRawBoost) {
-                builder.setCaptureRequestOption(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST, 100)
-            }
-            if (supportsSceneModeDisabled) {
-                builder.setCaptureRequestOption(
-                    CaptureRequest.CONTROL_SCENE_MODE,
-                    CaptureRequest.CONTROL_SCENE_MODE_DISABLED,
-                )
-            }
-            preferredNoiseReductionMode?.let { nrMode ->
-                builder.setCaptureRequestOption(CaptureRequest.NOISE_REDUCTION_MODE, nrMode)
-            }
-            if (supportsEdgeModeOff) {
-                builder.setCaptureRequestOption(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_OFF)
-            }
-            Camera2CameraControl.from(camera.cameraControl).setCaptureRequestOptions(builder.build())
-        } catch (_: Throwable) {
-            manualExposureActive = false
-            applyAutoExposureOptions(camera, evIndex = currentEvIndex, aeLocked = false, startCenterMetering = true)
-        }
-    }
-
-    @OptIn(ExperimentalCamera2Interop::class)
-    private fun applyAutoExposureOptions(
-        camera: Camera,
-        evIndex: Int,
-        aeLocked: Boolean,
-        startCenterMetering: Boolean,
-    ) {
-        try {
-            val builder = CaptureRequestOptions.Builder()
-                .setCaptureRequestOption(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
-                .setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
-                .setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
-                .setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, aeLocked)
-                .setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
-            if (fixedManualTonemapCurve != null) {
-                builder.setCaptureRequestOption(CaptureRequest.TONEMAP_MODE, CaptureRequest.TONEMAP_MODE_FAST)
-            }
-            if (supportsAwbLock) {
-                builder.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_LOCK, false)
-            }
-            appliedFpsRange?.let { fpsRange ->
-                builder.setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
-            }
-            if (camera.cameraInfo.exposureState.isExposureCompensationSupported) {
-                camera.cameraControl.setExposureCompensationIndex(evIndex)
-                builder.setCaptureRequestOption(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, evIndex)
-            }
-            Camera2CameraControl.from(camera.cameraControl).setCaptureRequestOptions(builder.build())
-
-            if (startCenterMetering) {
-                val meteringFactory = SurfaceOrientedMeteringPointFactory(1f, 1f)
-                val centerPoint = meteringFactory.createPoint(0.5f, 0.5f, 0.28f)
-                val aeAction = FocusMeteringAction.Builder(centerPoint, FocusMeteringAction.FLAG_AE)
-                    .disableAutoCancel()
-                    .build()
-                camera.cameraControl.startFocusAndMetering(aeAction)
-            }
-        } catch (_: Throwable) {
-            // Best-effort Camera2 interop
-        }
-    }
-
-    fun setExposureCompensationIndex(index: Int) {
-        val camera = boundCamera ?: return
-        val exposureState = camera.cameraInfo.exposureState
-        if (!exposureState.isExposureCompensationSupported) return
-        val clamped = index.coerceIn(
-            exposureState.exposureCompensationRange.lower,
-            exposureState.exposureCompensationRange.upper,
-        )
-        currentEvIndex = clamped
-        if (!manualExposureActive) {
-            applyAutoExposureOptions(camera, evIndex = clamped, aeLocked = isAeLocked, startCenterMetering = false)
-        }
-        _telemetry.update { it.copy(currentExposureCompensationIndex = clamped) }
-    }
+    fun setExposureCompensationIndex(index: Int) =
+        exposureController.setExposureCompensationIndex(boundCamera, index)
 
     fun setIntegerZoom(zoomFactor: Int): Int {
         val allowed = availableIntegerZooms
-        val clamped = nearestIntegerZoom(zoomFactor.toFloat(), allowed)
+        val clamped = CameraStreamSelector.nearestIntegerZoom(zoomFactor.toFloat(), allowed)
         currentZoomFactor = clamped
         gyroTracker?.setZoomRatio(clamped.toFloat())
         boundCamera?.cameraControl?.setZoomRatio(clamped.toFloat())
@@ -787,315 +358,111 @@ class CameraCaptureController(
         analysisExecutor.shutdown()
     }
 
-    @OptIn(ExperimentalCamera2Interop::class)
-    private fun calibrateGyroFov(
-        cameraProvider: ProcessCameraProvider,
-        cameraSelector: CameraSelector,
-        gyro: GyroMotionTracker,
-    ) {
-        try {
-            val cameraInfo = cameraSelector.filter(cameraProvider.availableCameraInfos).firstOrNull()
-                ?: return
-            val c2 = Camera2CameraInfo.from(cameraInfo)
-            val focalLengths = c2.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
-            val physicalSize = c2.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
-            if (focalLengths != null && focalLengths.isNotEmpty() && physicalSize != null && focalLengths[0] > 0f) {
-                val f = focalLengths[0]
-                val longMm = max(physicalSize.width, physicalSize.height)
-                val shortMm = min(physicalSize.width, physicalSize.height)
-                val fovLong = 2f * atan2(longMm * 0.5f, f)
-                val fovShort = 2f * atan2(shortMm * 0.5f, f)
-                gyro.setCameraFovRadians(fovLong, fovShort)
-            }
-        } catch (_: Throwable) {
-            // Keep default FOV estimate
-        }
-    }
-
-    @OptIn(ExperimentalCamera2Interop::class)
-    private fun selectPreferredAnalysisAspectRatio(
-        cameraProvider: ProcessCameraProvider,
-        cameraSelector: CameraSelector,
-        config: CameraConfig,
-    ): Float? {
-        return try {
-            val cameraInfo = cameraSelector.filter(cameraProvider.availableCameraInfos).firstOrNull()
-                ?: return null
-            val c2Info = Camera2CameraInfo.from(cameraInfo)
-            val map = c2Info.getCameraCharacteristic(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-                ?: return null
-            val yuvSizes = map.getOutputSizes(ImageFormat.YUV_420_888)?.toList() ?: return null
-            val preferred = rankAnalysisSizes(
-                supportedSizes = yuvSizes,
-                targetShortSidePx = min(config.analysisWidth, config.analysisHeight),
-            ).firstOrNull() ?: return null
-            val longSide = max(preferred.width, preferred.height).toFloat()
-            val shortSide = min(preferred.width, preferred.height).toFloat()
-            if (shortSide > 0f) longSide / shortSide else null
-        } catch (_: Throwable) {
-            null
-        }
-    }
-
-    @OptIn(ExperimentalCamera2Interop::class)
-    private fun selectBestFpsRange(
-        cameraProvider: ProcessCameraProvider,
-        cameraSelector: CameraSelector,
-        config: CameraConfig,
-    ): Range<Int>? {
-        val cameraInfo = cameraSelector.filter(cameraProvider.availableCameraInfos).firstOrNull()
-            ?: return null
-        val c2Info = Camera2CameraInfo.from(cameraInfo)
-        val ranges = c2Info
-            .getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
-            ?.toList()
-            ?: return null
-
-        val chosen = chooseBestFpsRange(
-            availableRanges = ranges,
-            minTargetFps = config.targetFps,
-            preferredMaxFps = config.preferredMaxFps,
-            maxStreamFps = null,
-        )
-        Log.i(TAG, "Hardware AE FPS ranges=$ranges -> chosen=$chosen")
-        return chosen
-    }
-
     companion object {
         private const val TAG = "OpticalCamera"
+
+        internal const val DEFAULT_AUTO_EXPOSURE_STEP_INDEX =
+            CameraExposureController.DEFAULT_AUTO_EXPOSURE_STEP_INDEX
 
         internal fun chooseBestFpsRange(
             availableRanges: List<Range<Int>>,
             minTargetFps: Int = 60,
             preferredMaxFps: Int = CameraConfig.DEFAULT_PREFERRED_MAX_FPS,
             maxStreamFps: Int? = null,
-        ): Range<Int>? {
-            val chosen = chooseBestFpsBounds(
-                availableRanges = availableRanges.map { it.lower to it.upper },
-                minTargetFps = minTargetFps,
-                preferredMaxFps = preferredMaxFps,
-                maxStreamFps = maxStreamFps,
-            ) ?: return null
-            return availableRanges.firstOrNull { it.lower == chosen.first && it.upper == chosen.second }
-                ?: Range(chosen.first, chosen.second)
-        }
+        ): Range<Int>? = CameraStreamSelector.chooseBestFpsRange(
+            availableRanges = availableRanges,
+            minTargetFps = minTargetFps,
+            preferredMaxFps = preferredMaxFps,
+            maxStreamFps = maxStreamFps,
+        )
 
         internal fun chooseBestFpsBounds(
             availableRanges: List<Pair<Int, Int>>,
             minTargetFps: Int = 60,
             preferredMaxFps: Int = CameraConfig.DEFAULT_PREFERRED_MAX_FPS,
             maxStreamFps: Int? = null,
-        ): Pair<Int, Int>? {
-            if (availableRanges.isEmpty()) return null
-            val effectiveCap = if (maxStreamFps != null) {
-                min(preferredMaxFps, maxStreamFps)
-            } else {
-                preferredMaxFps
-            }
-
-            if (effectiveCap > minTargetFps) {
-                availableRanges
-                    .filter { (lo, hi) -> lo == hi && hi > minTargetFps && hi <= effectiveCap }
-                    .maxByOrNull { (_, hi) -> hi }
-                    ?.let { return it }
-
-                availableRanges
-                    .filter { (lo, hi) -> lo >= minTargetFps && hi > minTargetFps && hi <= effectiveCap }
-                    .maxWithOrNull(compareBy<Pair<Int, Int>> { it.first }.thenBy { it.second })
-                    ?.let { return it }
-            }
-
-            availableRanges
-                .firstOrNull { (lo, hi) -> lo == minTargetFps && hi == minTargetFps }
-                ?.let { return it }
-
-            availableRanges
-                .filter { (_, hi) -> hi >= minTargetFps && (maxStreamFps == null || hi <= max(maxStreamFps, minTargetFps)) }
-                .maxWithOrNull(compareBy<Pair<Int, Int>> { it.first }.thenBy { -it.second })
-                ?.let { return it }
-
-            return availableRanges.maxWithOrNull(compareBy<Pair<Int, Int>> { it.second }.thenBy { it.first })
-        }
+        ): Pair<Int, Int>? = CameraStreamSelector.chooseBestFpsBounds(
+            availableRanges = availableRanges,
+            minTargetFps = minTargetFps,
+            preferredMaxFps = preferredMaxFps,
+            maxStreamFps = maxStreamFps,
+        )
 
         internal fun rankAnalysisSizes(
             supportedSizes: List<Size>,
-            targetShortSidePx: Int = DEFAULT_TARGET_SHORT_SIDE_PX,
-            minShortSidePx: Int = MIN_ANALYSIS_SHORT_SIDE_PX,
-            maxShortSidePx: Int = MAX_COMPACT_SHORT_SIDE_PX,
-            maxLongSidePx: Int = MAX_COMPACT_LONG_SIDE_PX,
-        ): List<Size> {
-            val rankedPairs = rankAnalysisResolutions(
-                supportedSizes = supportedSizes.map { it.width to it.height },
-                targetShortSidePx = targetShortSidePx,
-                minShortSidePx = minShortSidePx,
-                maxShortSidePx = maxShortSidePx,
-                maxLongSidePx = maxLongSidePx,
-            )
-            return rankedPairs.map { (w, h) ->
-                supportedSizes.firstOrNull { it.width == w && it.height == h } ?: Size(w, h)
-            }
-        }
+            targetShortSidePx: Int = CameraStreamSelector.DEFAULT_TARGET_SHORT_SIDE_PX,
+            minShortSidePx: Int = CameraStreamSelector.MIN_ANALYSIS_SHORT_SIDE_PX,
+            maxShortSidePx: Int = CameraStreamSelector.MAX_COMPACT_SHORT_SIDE_PX,
+            maxLongSidePx: Int = CameraStreamSelector.MAX_COMPACT_LONG_SIDE_PX,
+        ): List<Size> = CameraStreamSelector.rankAnalysisSizes(
+            supportedSizes = supportedSizes,
+            targetShortSidePx = targetShortSidePx,
+            minShortSidePx = minShortSidePx,
+            maxShortSidePx = maxShortSidePx,
+            maxLongSidePx = maxLongSidePx,
+        )
 
         internal fun rankAnalysisResolutions(
             supportedSizes: List<Pair<Int, Int>>,
-            targetShortSidePx: Int = DEFAULT_TARGET_SHORT_SIDE_PX,
-            minShortSidePx: Int = MIN_ANALYSIS_SHORT_SIDE_PX,
-            maxShortSidePx: Int = MAX_COMPACT_SHORT_SIDE_PX,
-            maxLongSidePx: Int = MAX_COMPACT_LONG_SIDE_PX,
-        ): List<Pair<Int, Int>> {
-            if (supportedSizes.isEmpty()) return emptyList()
-            val target = targetShortSidePx.coerceIn(minShortSidePx, maxShortSidePx)
-
-            val compact = ArrayList<Pair<Int, Int>>()
-            val larger = ArrayList<Pair<Int, Int>>()
-            val tiny = ArrayList<Pair<Int, Int>>()
-
-            for (size in supportedSizes) {
-                val shortSide = min(size.first, size.second)
-                val longSide = max(size.first, size.second)
-                when {
-                    shortSide in minShortSidePx..maxShortSidePx && longSide <= maxLongSidePx -> compact.add(size)
-                    shortSide >= minShortSidePx -> larger.add(size)
-                    else -> tiny.add(size)
-                }
-            }
-
-            compact.sortWith(
-                compareBy<Pair<Int, Int>> { abs(min(it.first, it.second) - target) }
-                    .thenBy { it.first.toLong() * it.second.toLong() },
-            )
-            larger.sortBy { it.first.toLong() * it.second.toLong() }
-            tiny.sortByDescending { it.first.toLong() * it.second.toLong() }
-
-            return compact + larger + tiny
-        }
+            targetShortSidePx: Int = CameraStreamSelector.DEFAULT_TARGET_SHORT_SIDE_PX,
+            minShortSidePx: Int = CameraStreamSelector.MIN_ANALYSIS_SHORT_SIDE_PX,
+            maxShortSidePx: Int = CameraStreamSelector.MAX_COMPACT_SHORT_SIDE_PX,
+            maxLongSidePx: Int = CameraStreamSelector.MAX_COMPACT_LONG_SIDE_PX,
+        ): List<Pair<Int, Int>> = CameraStreamSelector.rankAnalysisResolutions(
+            supportedSizes = supportedSizes,
+            targetShortSidePx = targetShortSidePx,
+            minShortSidePx = minShortSidePx,
+            maxShortSidePx = maxShortSidePx,
+            maxLongSidePx = maxLongSidePx,
+        )
 
         internal fun rankPreviewSizesForAspect(
             supportedSizes: List<Size>,
             targetAspectRatio: Float,
-            preferredShortSidePx: Int = PREFERRED_PREVIEW_SHORT_SIDE_PX,
-        ): List<Size> {
-            val rankedPairs = rankPreviewResolutionsForAspect(
-                supportedSizes = supportedSizes.map { it.width to it.height },
-                targetAspectRatio = targetAspectRatio,
-                preferredShortSidePx = preferredShortSidePx,
-            )
-            return rankedPairs.map { (w, h) ->
-                supportedSizes.firstOrNull { it.width == w && it.height == h } ?: Size(w, h)
-            }
-        }
+            preferredShortSidePx: Int = CameraStreamSelector.PREFERRED_PREVIEW_SHORT_SIDE_PX,
+        ): List<Size> = CameraStreamSelector.rankPreviewSizesForAspect(
+            supportedSizes = supportedSizes,
+            targetAspectRatio = targetAspectRatio,
+            preferredShortSidePx = preferredShortSidePx,
+        )
 
         internal fun rankPreviewResolutionsForAspect(
             supportedSizes: List<Pair<Int, Int>>,
             targetAspectRatio: Float,
-            preferredShortSidePx: Int = PREFERRED_PREVIEW_SHORT_SIDE_PX,
-        ): List<Pair<Int, Int>> {
-            if (supportedSizes.isEmpty()) return emptyList()
-
-            fun aspectDelta(size: Pair<Int, Int>): Float {
-                val longSide = max(size.first, size.second).toFloat()
-                val shortSide = min(size.first, size.second).coerceAtLeast(1).toFloat()
-                return abs((longSide / shortSide) - targetAspectRatio)
-            }
-
-            val sameAspectPreferred = ArrayList<Pair<Int, Int>>()
-            val sameAspectOther = ArrayList<Pair<Int, Int>>()
-            val otherAspect = ArrayList<Pair<Int, Int>>()
-
-            for (size in supportedSizes) {
-                val shortSide = min(size.first, size.second)
-                if (aspectDelta(size) <= PREVIEW_ASPECT_TOLERANCE) {
-                    if (shortSide in MIN_PREFERRED_PREVIEW_SHORT_SIDE_PX..preferredShortSidePx) {
-                        sameAspectPreferred.add(size)
-                    } else {
-                        sameAspectOther.add(size)
-                    }
-                } else {
-                    otherAspect.add(size)
-                }
-            }
-
-            sameAspectPreferred.sortBy { abs(min(it.first, it.second) - preferredShortSidePx) }
-            sameAspectOther.sortBy { abs(min(it.first, it.second) - preferredShortSidePx) }
-            otherAspect.sortWith(
-                compareBy<Pair<Int, Int>> { aspectDelta(it) }
-                    .thenBy { abs(min(it.first, it.second) - preferredShortSidePx) },
-            )
-            return sameAspectPreferred + sameAspectOther + otherAspect
-        }
+            preferredShortSidePx: Int = CameraStreamSelector.PREFERRED_PREVIEW_SHORT_SIDE_PX,
+        ): List<Pair<Int, Int>> = CameraStreamSelector.rankPreviewResolutionsForAspect(
+            supportedSizes = supportedSizes,
+            targetAspectRatio = targetAspectRatio,
+            preferredShortSidePx = preferredShortSidePx,
+        )
 
         internal fun buildFixedGammaCurvePoints(
             maxCurvePoints: Int,
-            gamma: Float = MANUAL_TONEMAP_GAMMA,
-            preferredPoints: Int = DEFAULT_TONEMAP_CURVE_POINTS,
-        ): FloatArray {
-            val pointCount = when {
-                maxCurvePoints >= 2 -> min(preferredPoints, maxCurvePoints).coerceAtLeast(2)
-                else -> 2
-            }
-            val pts = FloatArray(pointCount * 2)
-            val denom = (pointCount - 1).toFloat()
-            for (i in 0 until pointCount) {
-                val x = i / denom
-                val y = when (i) {
-                    0 -> 0f
-                    pointCount - 1 -> 1f
-                    else -> Math.pow(x.toDouble(), gamma.toDouble()).toFloat().coerceIn(0f, 1f)
-                }
-                pts[i * 2] = x
-                pts[i * 2 + 1] = y
-            }
-            return pts
-        }
+            gamma: Float = CameraStreamSelector.MANUAL_TONEMAP_GAMMA,
+            preferredPoints: Int = CameraStreamSelector.DEFAULT_TONEMAP_CURVE_POINTS,
+        ): FloatArray = CameraStreamSelector.buildFixedGammaCurvePoints(
+            maxCurvePoints = maxCurvePoints,
+            gamma = gamma,
+            preferredPoints = preferredPoints,
+        )
 
         fun computeAvailableIntegerZooms(
             minZoomRatio: Float,
             maxZoomRatio: Float,
             maxCap: Int = CameraConfig.MAX_INTEGER_ZOOM,
-        ): List<Int> {
-            val lo = max(1, ceil(minZoomRatio - 1e-3f).toInt())
-            val hi = min(maxCap, floor(maxZoomRatio + 1e-3f).toInt())
-            if (hi < lo) return listOf(CameraConfig.DEFAULT_ZOOM_FACTOR)
-            return (lo..hi).toList()
-        }
+        ): List<Int> = CameraStreamSelector.computeAvailableIntegerZooms(
+            minZoomRatio = minZoomRatio,
+            maxZoomRatio = maxZoomRatio,
+            maxCap = maxCap,
+        )
 
         fun nearestIntegerZoom(
             continuousZoom: Float,
             availableZooms: List<Int>,
-        ): Int {
-            if (availableZooms.isEmpty()) return CameraConfig.DEFAULT_ZOOM_FACTOR
-            val rounded = continuousZoom.roundToInt()
-            var best = availableZooms.first()
-            var bestDist = abs(best - continuousZoom)
-            for (z in availableZooms) {
-                val dist = abs(z - continuousZoom)
-                if (dist < bestDist - 1e-4f || (abs(dist - bestDist) <= 1e-4f && z == rounded)) {
-                    best = z
-                    bestDist = dist
-                }
-            }
-            return best
-        }
-
-        internal data class ManualExposureStep(
-            val shutterUs: Long,
-            val isoMultiplier: Int,
-            val minIsoFloor: Int = 0,
+        ): Int = CameraStreamSelector.nearestIntegerZoom(
+            continuousZoom = continuousZoom,
+            availableZooms = availableZooms,
         )
-
-        internal val AUTO_EXPOSURE_LADDER: List<ManualExposureStep> = listOf(
-            ManualExposureStep(shutterUs = 1_000L, isoMultiplier = 1, minIsoFloor = 0),
-            ManualExposureStep(shutterUs = 2_500L, isoMultiplier = 1, minIsoFloor = 0),
-            ManualExposureStep(shutterUs = 5_000L, isoMultiplier = 1, minIsoFloor = 0),
-            ManualExposureStep(shutterUs = 10_000L, isoMultiplier = 1, minIsoFloor = 0),
-            ManualExposureStep(shutterUs = 10_000L, isoMultiplier = 2, minIsoFloor = 100),
-            ManualExposureStep(shutterUs = 10_000L, isoMultiplier = 4, minIsoFloor = 200),
-            ManualExposureStep(shutterUs = 10_000L, isoMultiplier = 8, minIsoFloor = 400),
-            ManualExposureStep(shutterUs = 10_000L, isoMultiplier = 16, minIsoFloor = 800),
-            ManualExposureStep(shutterUs = 10_000L, isoMultiplier = 32, minIsoFloor = 1600),
-        )
-
-        internal const val DEFAULT_AUTO_EXPOSURE_STEP_INDEX = 1
 
         internal fun resolveExposureStep(
             stepIndex: Int,
@@ -1104,49 +471,25 @@ class CameraCaptureController(
             minExpNs: Long,
             maxExpNs: Long,
             targetFrameDurationNs: Long,
-        ): Pair<Long, Int> {
-            val step = AUTO_EXPOSURE_LADDER[stepIndex.coerceIn(AUTO_EXPOSURE_LADDER.indices)]
-            val maxSafeShutterNs = min(maxExpNs, targetFrameDurationNs)
-            val expNs = (step.shutterUs * 1_000L).coerceIn(
-                minExpNs,
-                max(minExpNs, maxSafeShutterNs),
-            )
-            val targetIso = max(minIso * step.isoMultiplier, step.minIsoFloor)
-            val iso = targetIso.coerceIn(minIso, max(minIso, maxIso))
-            return expNs to iso
-        }
+        ): Pair<Long, Int> = CameraExposureController.resolveExposureStep(
+            stepIndex = stepIndex,
+            minIso = minIso,
+            maxIso = maxIso,
+            minExpNs = minExpNs,
+            maxExpNs = maxExpNs,
+            targetFrameDurationNs = targetFrameDurationNs,
+        )
 
         internal fun chooseNextAutoExposureStep(
             currentIndex: Int,
             framePeakNorm: Float,
             frameMedianNorm: Float,
-            ladderSize: Int = AUTO_EXPOSURE_LADDER.size,
-        ): Int {
-            val lastIdx = (ladderSize - 1).coerceAtLeast(0)
-            val idx = currentIndex.coerceIn(0, lastIdx)
-            return when {
-                framePeakNorm < AUTO_RANGING_LOW_PEAK_THRESHOLD && idx < lastIdx -> idx + 1
-                framePeakNorm >= AUTO_RANGING_CLIP_PEAK_THRESHOLD &&
-                    frameMedianNorm > AUTO_RANGING_CLIP_MEDIAN_THRESHOLD &&
-                    idx > 0 -> idx - 1
-                else -> idx
-            }
-        }
-
-        private const val AUTO_RANGING_LOW_PEAK_THRESHOLD = 0.22f
-        private const val AUTO_RANGING_CLIP_PEAK_THRESHOLD = 0.96f
-        private const val AUTO_RANGING_CLIP_MEDIAN_THRESHOLD = 0.35f
-        private const val AUTO_RANGING_STEP_INTERVAL_NS = 450_000_000L
-        private const val AUTO_RANGING_QUIET_AFTER_LOCK_NS = 900_000_000L
-
-        private const val MANUAL_TONEMAP_GAMMA = 1.0f
-        private const val DEFAULT_TONEMAP_CURVE_POINTS = 17
-        private const val DEFAULT_TARGET_SHORT_SIDE_PX = 360
-        private const val MIN_ANALYSIS_SHORT_SIDE_PX = 240
-        private const val MAX_COMPACT_SHORT_SIDE_PX = 480
-        private const val MAX_COMPACT_LONG_SIDE_PX = 800
-        private const val MIN_PREFERRED_PREVIEW_SHORT_SIDE_PX = 720
-        private const val PREFERRED_PREVIEW_SHORT_SIDE_PX = 1080
-        private const val PREVIEW_ASPECT_TOLERANCE = 0.025f
+            ladderSize: Int = CameraExposureController.AUTO_EXPOSURE_LADDER.size,
+        ): Int = CameraExposureController.chooseNextAutoExposureStep(
+            currentIndex = currentIndex,
+            framePeakNorm = framePeakNorm,
+            frameMedianNorm = frameMedianNorm,
+            ladderSize = ladderSize,
+        )
     }
 }
