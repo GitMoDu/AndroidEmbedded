@@ -114,18 +114,26 @@ class BleSerialViewModel(application: Application) : AndroidViewModel(applicatio
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             val device = result.device
-            Log.d("BleScan", "Found device: ${device.name} [${device.address}]")
+            val savedAddress = getLastDeviceAddress()
+            val isSavedDevice = savedAddress != null && device.address.equals(savedAddress, ignoreCase = true)
 
-            val currentList = _discoveredDevices.value ?: emptyList()
-            if (device.name != null && currentList.none { it.address == device.address }) {
-                _discoveredDevices.postValue(currentList + device)
+            if (isSavedDevice || device.name != null) {
+                val currentList = _discoveredDevices.value ?: emptyList()
+                if (currentList.none { it.address == device.address }) {
+                    Log.d("BleScan", "Found device: ${device.name ?: "SavedDevice"} [${device.address}]")
+                    _discoveredDevices.postValue(currentList + device)
+                }
             }
         }
 
         override fun onBatchScanResults(results: MutableList<ScanResult>) {
+            val savedAddress = getLastDeviceAddress()
             val currentList = _discoveredDevices.value ?: emptyList()
             val newDevices = results.map { it.device }
-                .filter { it.name != null && currentList.none { existing -> existing.address == it.address } }
+                .filter { dev ->
+                    val isSaved = savedAddress != null && dev.address.equals(savedAddress, ignoreCase = true)
+                    (isSaved || dev.name != null) && currentList.none { existing -> existing.address == dev.address }
+                }
             if (newDevices.isNotEmpty()) {
                 _discoveredDevices.postValue(currentList + newDevices)
             }
@@ -153,9 +161,21 @@ class BleSerialViewModel(application: Application) : AndroidViewModel(applicatio
         runScanCycle()
     }
 
+    private fun stopActiveScannerOnly() {
+        handler.removeCallbacks(stopScanWindowRunnable)
+        if (_isScanning.value == true) {
+            try {
+                bluetoothAdapter?.bluetoothLeScanner?.stopScan(scanCallback)
+            } catch (e: Exception) {
+                Log.e("BleScan", "Error stopping BLE scan: ${e.message}")
+            }
+            _isScanning.postValue(false)
+        }
+    }
+
     private fun runScanCycle() {
         if (_connectionState.value == ConnectionState.CONNECTED || _connectionState.value == ConnectionState.CONNECTING) {
-            stopScan()
+            stopActiveScannerOnly()
             return
         }
 
@@ -209,17 +229,12 @@ class BleSerialViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private fun stopScanWindow() {
-        handler.removeCallbacks(stopScanWindowRunnable)
-        if (_isScanning.value == true) {
-            try {
-                bluetoothAdapter?.bluetoothLeScanner?.stopScan(scanCallback)
-            } catch (e: Exception) {
-                Log.e("BleScan", "Error stopping BLE scan: ${e.message}")
-            }
-            _isScanning.postValue(false)
-        }
+        stopActiveScannerOnly()
 
-        if (isPersistentScan && _connectionState.value == ConnectionState.DISCONNECTED && _connectedDevice.value == null) {
+        if ((isPersistentScan || !getLastDeviceAddress().isNullOrEmpty()) &&
+            _connectionState.value == ConnectionState.DISCONNECTED &&
+            _connectedDevice.value == null
+        ) {
             val pauseDurationMs = when {
                 scanCycleCount == 1 -> 3_000L
                 scanCycleCount < 4 -> 5_000L
