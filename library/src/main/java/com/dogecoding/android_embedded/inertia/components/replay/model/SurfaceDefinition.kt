@@ -4,8 +4,6 @@ data class SurfaceDefinition(
     val surfaceId: Int,
     val name: String,
     val blockCount: Int,
-    val description: String = ""
-) {
-    val payloadSize: Int
-        get() = blockCount * 8
-}
+    val description: String = "",
+    val payloadSize: Int = blockCount * 8
+)
