@@ -134,6 +134,14 @@ open class OrientationVisualizerView(context: Context, attrs: AttributeSet? = nu
     }
 
     /**
+     * Selects which lift-propeller meshes are mirrored, in FL, FR, RL, RR bit order.
+     */
+    fun setPropellerMirrorMask(mask: Int) {
+        require(mask in 0..0x0f) { "Propeller mirror mask must contain only four lift motors" }
+        renderer.setPropellerMirrorMask(mask)
+    }
+
+    /**
      * Updates the individual motor propeller rotation angles in degrees.
      */
     open fun updateMotorAngles(fl: Float, fr: Float, rl: Float, rr: Float, fwd: Float) {
@@ -222,6 +230,7 @@ open class OrientationVisualizerView(context: Context, attrs: AttributeSet? = nu
         private var pendingPusherPropResId: Int? = null
         private var pendingPusherPropMtlResId: Int? = null
         private val propAngles = FloatArray(5)
+        @Volatile private var propellerMirrorMask = 0x06
 
         private var groundGridEnabled = true
         private var groundGrid: GLESGroundGrid? = null
@@ -274,6 +283,10 @@ open class OrientationVisualizerView(context: Context, attrs: AttributeSet? = nu
             propAngles[2] = rl
             propAngles[3] = rr
             propAngles[4] = fwd
+        }
+
+        fun setPropellerMirrorMask(mask: Int) {
+            propellerMirrorMask = mask
         }
 
         fun setRotation(p: Float, r: Float, y: Float) {
@@ -451,8 +464,7 @@ open class OrientationVisualizerView(context: Context, attrs: AttributeSet? = nu
                         MOTOR_POSITIONS[i * 3 + 1],
                         MOTOR_POSITIONS[i * 3 + 2]
                     )
-                    // Mirror blade pitch geometry for counter-rotating diagonal pair (FR & RL)
-                    if (i == 1 || i == 2) {
+                    if (propellerMirrorMask and (1 shl i) != 0) {
                         Matrix.scaleM(propMatrix, 0, -1f, 1f, 1f)
                     }
                     Matrix.rotateM(propMatrix, 0, propAngles[i], 0f, 1f, 0f)
