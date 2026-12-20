@@ -1,6 +1,6 @@
 package com.dogecoding.android_embedded.inertia.components.storage.versioned_record
 
-import com.dogecoding.android_embedded.inertia.components.core.checksum.Fletcher32
+import com.dogecoding.android_embedded.micro_primitive.checksum.Fletcher32
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 

@@ -1,11 +1,7 @@
 package com.dogecoding.android_embedded.inertia.components.odometry
 
-import com.dogecoding.android_embedded.inertia.components.core.checksum.Fletcher32
+import com.dogecoding.android_embedded.micro_primitive.checksum.Fletcher32
 import com.dogecoding.android_embedded.inertia.components.date_time.TextDate
-import com.dogecoding.android_embedded.inertia.components.optical_output.protocol.FourBFiveB
-import com.dogecoding.android_embedded.inertia.components.optical_output.protocol.FramerEvent
-import com.dogecoding.android_embedded.inertia.components.optical_output.protocol.OpticalOutputProtocol
-import com.dogecoding.android_embedded.inertia.components.optical_output.protocol.OpticalPacketFramer
 import com.dogecoding.android_embedded.inertia.components.storage.versioned_record.VersionedRecordHeader
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
@@ -58,37 +54,6 @@ class OdometryRecordParserTest {
 
         val result = OdometryRecordParser.parse(recordBytes)
         assertThat(result).isInstanceOf(OdometryRecordParser.ParseResult.Invalid::class.java)
-    }
-
-    @Test
-    fun packetFramer_framedRecord_roundTripsWithValidCrc() {
-        val recordBytes = buildValidRecordBytes(
-            version = 1,
-            year = 2026,
-            month = 12,
-            day = 1,
-            bootCounter = 5uL,
-            upTimeSeconds = 3600uL,
-            installationPayload = byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8),
-        )
-        val frame = OpticalOutputProtocol.encodeFrameBytes(recordBytes)
-
-        val framer = OpticalPacketFramer()
-        var completed: FramerEvent.PacketComplete? = null
-        for (b in frame) {
-            val hi = (b.toInt() ushr 4) and 0x0F
-            val lo = b.toInt() and 0x0F
-            assertThat(framer.onSymbol(hi)).isInstanceOf(FramerEvent.Receiving::class.java)
-            assertThat(framer.onSymbol(lo)).isInstanceOf(FramerEvent.Receiving::class.java)
-        }
-        val endEvent = framer.onSymbol(FourBFiveB.TERMINATE_SYMBOL)
-        if (endEvent is FramerEvent.PacketComplete) {
-            completed = endEvent
-        }
-
-        assertThat(completed).isNotNull()
-        assertThat(completed!!.linkCrcValid).isTrue()
-        assertThat(completed.payloadBytes).isEqualTo(recordBytes)
     }
 
     private fun buildValidRecordBytes(

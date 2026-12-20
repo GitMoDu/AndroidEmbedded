@@ -1,6 +1,6 @@
 package com.dogecoding.android_embedded.uart_interface
 
-import com.dogecoding.android_embedded.uart_interface.codec.Cobs
+import com.dogecoding.android_embedded.micro_primitive.encoding.cobs.Cobs
 import com.dogecoding.android_embedded.uart_interface.codec.UartCrc
 import com.dogecoding.android_core.extension.toUByteArray
 import com.dogecoding.android_embedded.uart_interface.model.Format

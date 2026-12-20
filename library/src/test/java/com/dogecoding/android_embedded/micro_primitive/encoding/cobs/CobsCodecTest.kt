@@ -1,15 +1,14 @@
-package com.dogecoding.android_embedded.uart_interface
+package com.dogecoding.android_embedded.micro_primitive.encoding.cobs
 
-import com.dogecoding.android_embedded.uart_interface.codec.Cobs
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * Unit tests for COBS (Consistent Overhead Byte Stuffing) codec.
+ * Unit tests for COBS (Consistent Overhead Byte Stuffing) codec in `micro_primitive.encoding.cobs`.
  */
 @OptIn(ExperimentalUnsignedTypes::class)
-class CodecUnitTest {
+class CobsCodecTest {
 
     @Test
     fun cobsEncodeAndDecodeMatch() {

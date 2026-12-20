@@ -3,6 +3,7 @@ package com.dogecoding.android_embedded.inertia.components.odometry
 import com.dogecoding.android_embedded.inertia.components.date_time.TextDate
 import com.dogecoding.android_embedded.inertia.components.storage.versioned_record.VersionedRecordCodec
 import com.dogecoding.android_embedded.inertia.components.storage.versioned_record.VersionedRecordHeader
+import com.dogecoding.android_embedded.micro_primitive.checksum.Fletcher32
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -105,8 +106,7 @@ object OdometryRecordCodec {
         buffer.put(installationPayload)
 
         val bytes = buffer.array()
-        val checksum = com.dogecoding.android_embedded.inertia.components.core.checksum.Fletcher32
-            .compute(bytes, offset = 4, length = bytes.size - 4)
+        val checksum = Fletcher32.compute(bytes, offset = 4, length = bytes.size - 4)
         ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).putInt(0, checksum.toInt())
         return bytes
     }

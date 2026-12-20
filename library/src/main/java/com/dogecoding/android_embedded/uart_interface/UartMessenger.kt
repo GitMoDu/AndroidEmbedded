@@ -4,8 +4,8 @@ import android.content.Context
 import android.util.Log
 import com.dogecoding.android_embedded.inertia.drivers.hardware_interface.serial.SerialInterface
 import com.dogecoding.android_embedded.inertia.drivers.hardware_interface.serial.SerialListener
+import com.dogecoding.android_embedded.micro_primitive.encoding.cobs.Cobs
 import com.dogecoding.android_embedded.uart_interface.async.AbstractUartAsyncReceiver
-import com.dogecoding.android_embedded.uart_interface.codec.Cobs
 import com.dogecoding.android_embedded.uart_interface.codec.UartCrc
 import com.dogecoding.android_embedded.uart_interface.model.Format
 import com.dogecoding.android_embedded.uart_interface.model.Message

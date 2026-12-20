@@ -1,21 +1,36 @@
-package com.dogecoding.android_embedded.inertia.components.core.checksum
+package com.dogecoding.android_embedded.micro_primitive.checksum
 
 /**
- * Bit-exact Kotlin mirror of `Inertia::Components::Core::Checksum::Fletcher16`
- * (`src/Components/Core/Checksum/Fletcher.h`).
+ * Bit-exact Kotlin mirror of `MicroPrimitive::Checksum::Fletcher::Calculator16`
+ * (`MicroPrimitive/src/Checksum/Fletcher.h`).
  *
- * Uses modulus 255 (`0xFF`) with `(sum2 << 8) | sum1` packing.
+ * 8-bit accumulators modulo 255 (`0xFF`), packed as `(sum2 << 8) | sum1`.
+ * Supports streaming updates, saved/restored state, and non-destructive digests.
  */
 @OptIn(ExperimentalUnsignedTypes::class)
 class Fletcher16 {
 
+    data class SavedState(
+        val sum1: UShort,
+        val sum2: UShort,
+    )
+
     private var sum1: UShort = 0u
     private var sum2: UShort = 0u
 
-    fun begin(s1: UShort = 0u, s2: UShort = 0u) {
+    fun getState(): SavedState = SavedState(sum1 = sum1, sum2 = sum2)
+
+    fun setState(state: SavedState) {
+        sum1 = (state.sum1.toInt() % MODULUS_INT).toUShort()
+        sum2 = (state.sum2.toInt() % MODULUS_INT).toUShort()
+    }
+
+    fun reset(s1: UShort = 0u, s2: UShort = 0u) {
         sum1 = (s1.toInt() % MODULUS_INT).toUShort()
         sum2 = (s2.toInt() % MODULUS_INT).toUShort()
     }
+
+    fun begin(s1: UShort = 0u, s2: UShort = 0u) = reset(s1, s2)
 
     fun add(value: UByte) {
         var s1 = sum1.toInt() + value.toInt()
@@ -35,6 +50,9 @@ class Fletcher16 {
     }
 
     fun add(bytes: UByteArray, size: Int = bytes.size, offset: Int = 0) {
+        require(offset >= 0 && size >= 0 && offset + size <= bytes.size) {
+            "Invalid slice: offset=$offset, size=$size, capacity=${bytes.size}"
+        }
         for (i in 0 until size) {
             add(bytes[i + offset])
         }
@@ -49,9 +67,12 @@ class Fletcher16 {
         }
     }
 
-    fun getFletcher(): UShort {
-        return (sum1.toInt() or (sum2.toInt() shl 8)).toUShort()
-    }
+    fun update(bytes: ByteArray, offset: Int = 0, length: Int = bytes.size - offset) =
+        add(bytes, offset, length)
+
+    fun digest(): UShort = (sum1.toInt() or (sum2.toInt() shl 8)).toUShort()
+
+    fun getFletcher(): UShort = digest()
 
     companion object {
         private const val MODULUS_INT: Int = 0xFF
@@ -64,9 +85,9 @@ class Fletcher16 {
             s2: UShort = 0u,
         ): UShort {
             val fletcher = Fletcher16()
-            fletcher.begin(s1, s2)
+            fletcher.reset(s1, s2)
             fletcher.add(data, offset, length)
-            return fletcher.getFletcher()
+            return fletcher.digest()
         }
 
         fun compute(
@@ -77,9 +98,9 @@ class Fletcher16 {
             s2: UShort = 0u,
         ): UShort {
             val fletcher = Fletcher16()
-            fletcher.begin(s1, s2)
+            fletcher.reset(s1, s2)
             fletcher.add(data, size, offset)
-            return fletcher.getFletcher()
+            return fletcher.digest()
         }
     }
 }

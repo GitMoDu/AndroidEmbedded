@@ -1,7 +1,13 @@
-package com.dogecoding.android_embedded.uart_interface.codec
+package com.dogecoding.android_embedded.micro_primitive.encoding.cobs
 
-
-// Credit to https://github.com/themarpe/cobs-java and https://github.com/cmcqueen/cobs-c
+/**
+ * Consistent Overhead Byte Stuffing (COBS) encoder/decoder corresponding to
+ * `MicroPrimitive::Encoding::Cobs::Codec` (`MicroPrimitive/src/Encoding/Cobs/Codec.h`).
+ *
+ * Encodes byte payloads without zero bytes (without appending a zero packet delimiter).
+ * Original implementation credited to https://github.com/themarpe/cobs-java and
+ * https://github.com/cmcqueen/cobs-c.
+ */
 @OptIn(ExperimentalUnsignedTypes::class)
 class Cobs {
 
