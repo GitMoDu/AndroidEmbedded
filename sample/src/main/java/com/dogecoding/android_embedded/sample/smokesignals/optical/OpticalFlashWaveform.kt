@@ -212,7 +212,7 @@ object OpticalBurstEncoder {
 
     /**
      * Builds a sample CompactFieldStream v1 telemetry document matching Inertia's
-     * `BufferedOutputTests` golden payload (`Odometer { Counter, Uptime }`,
+     * `BufferedOutputTests` golden payload (`Odometer { Counter, DurationSeconds }`,
      * `TemperatureCentiKelvin`).
      */
     fun buildSampleCfsDocumentBytes(
@@ -224,7 +224,7 @@ object OpticalBurstEncoder {
         encoder.writeVersion(1uL)
         encoder.beginStructure(CfsConcept.ODOMETER)
         encoder.writeUnsigned(CfsNumeric.COUNTER, bootCounter)
-        encoder.writeUnsigned(CfsNumeric.UPTIME, upTimeSeconds)
+        encoder.writeUnsigned(CfsNumeric.DURATION_SECONDS, upTimeSeconds)
         encoder.endStructure()
         encoder.writeUnsigned(CfsNumeric.TEMPERATURE_CENTI_KELVIN, temperatureCentiKelvin)
         encoder.finish()

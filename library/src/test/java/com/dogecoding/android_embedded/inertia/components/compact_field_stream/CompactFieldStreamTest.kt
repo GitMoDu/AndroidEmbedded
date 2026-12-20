@@ -14,8 +14,52 @@ class CompactFieldStreamTest {
         ByteArray(values.size) { index -> (values[index] and 0xFF).toByte() }
 
     @Test
+    fun vocabularyWireBandInvariants() {
+        assertEquals(CfsConcept.entries.size, CfsConcept.entries.map { it.id }.toSet().size)
+        assertEquals(CfsNumeric.entries.size, CfsNumeric.entries.map { it.code }.toSet().size)
+        for (concept in CfsConcept.entries) {
+            assertFalse("Standard concept ${concept.name} must not fall in consumer tiers", CfsWireBand.isConsumerConceptId(concept.id))
+            val inShortStandard = concept.id <= CfsWireBand.STANDARD_CONCEPT_SHORT_END
+            val inExtendedStandard = concept.id in CfsWireBand.STANDARD_CONCEPT_BEGIN..CfsWireBand.STANDARD_CONCEPT_END
+            assertTrue("Standard concept ${concept.name} must lie in a standard concept tier", inShortStandard || inExtendedStandard)
+        }
+        assertFalse(CfsWireBand.isConsumerConceptId(CfsWireBand.STANDARD_CONCEPT_SHORT_END))
+        assertFalse(CfsWireBand.isConsumerConceptId(CfsWireBand.STANDARD_CONCEPT_BEGIN))
+        assertFalse(CfsWireBand.isConsumerConceptId(CfsWireBand.STANDARD_CONCEPT_END))
+        assertTrue(CfsWireBand.isConsumerConceptId(CfsWireBand.CONSUMER_CONCEPT_BEGIN))
+
+        // Hot core concepts fit in 1-byte ULEB128 (0..127); extended/gas concepts live in 2-byte tier.
+        assertTrue(CfsConcept.ODOMETER.id <= CfsWireBand.STANDARD_CONCEPT_SHORT_END)
+        assertTrue(CfsConcept.START.id <= CfsWireBand.STANDARD_CONCEPT_SHORT_END)
+        assertTrue(CfsConcept.END.id <= CfsWireBand.STANDARD_CONCEPT_SHORT_END)
+        assertTrue(CfsConcept.LIGHT.id <= CfsWireBand.STANDARD_CONCEPT_SHORT_END)
+        assertTrue(CfsConcept.LED.id <= CfsWireBand.STANDARD_CONCEPT_SHORT_END)
+        assertTrue(CfsConcept.BUS.id <= CfsWireBand.STANDARD_CONCEPT_SHORT_END)
+        assertTrue(CfsConcept.CAN.id <= CfsWireBand.STANDARD_CONCEPT_SHORT_END)
+        assertTrue(CfsConcept.IMU.id <= CfsWireBand.STANDARD_CONCEPT_SHORT_END)
+        assertTrue(CfsConcept.PULSE.id == CfsWireBand.STANDARD_CONCEPT_SHORT_END)
+        assertTrue(CfsConcept.ANCHOR.id == CfsWireBand.STANDARD_CONCEPT_BEGIN)
+        assertTrue(CfsConcept.CARBON_DIOXIDE.id in CfsWireBand.STANDARD_CONCEPT_BEGIN..CfsWireBand.STANDARD_CONCEPT_END)
+        assertTrue(CfsConcept.PARTICULATE_MATTER.id in CfsWireBand.STANDARD_CONCEPT_BEGIN..CfsWireBand.STANDARD_CONCEPT_END)
+
+        for (numeric in CfsNumeric.entries) {
+            assertFalse("Numeric ${numeric.name} must not fall in Meta band", CfsWireBand.isMetaCode(numeric.code))
+            assertFalse("Standard numeric ${numeric.name} must not fall in Consumer band", CfsWireBand.isConsumerScalarCode(numeric.code))
+        }
+        assertEquals(2, CfsNumeric.VECTOR2_XY.fixedComponentCount)
+        assertEquals(2, CfsNumeric.GEO_LAT_LON_E7.fixedComponentCount)
+        assertEquals(3, CfsNumeric.EULER_CENTI_DEG_RPY.fixedComponentCount)
+        assertEquals(3, CfsNumeric.DATE_YMD.fixedComponentCount)
+        assertEquals(4, CfsNumeric.QUATERNION_Q15_XYZW.fixedComponentCount)
+        assertEquals(4, CfsNumeric.DATE_TIME_YMD_SECONDS.fixedComponentCount)
+        assertTrue(CompactFieldStreamVocabulary.isScalar(CfsNumeric.COUNTER.code))
+        assertTrue(CompactFieldStreamVocabulary.isScalar(CfsWireBand.CONSUMER_SCALAR_BEGIN))
+        assertFalse(CompactFieldStreamVocabulary.isScalar(CfsNumeric.UTF8.code))
+    }
+
+    @Test
     fun batteryAndFlowGoldenVectorRoundTrip() {
-        val expected = bytesOf(1, 3, 32, 57, 0xE8, 0x07, 3, 49, 23, 0xFF, 1, 1, 1, 61, 60)
+        val expected = bytesOf(1, 3, 59, 108, 0xE8, 0x07, 3, 68, 52, 0xFF, 1, 1, 1, 129, 60)
 
         val encoder = CompactFieldStreamEncoder()
         assertEquals(CfsResult.SUCCESS, encoder.writeVersion(1uL))
@@ -51,8 +95,8 @@ class CompactFieldStreamTest {
     @Test
     fun lampOdometryGoldenVectorRoundTrip() {
         val expected = bytesOf(
-            0x01, 0x03, 0x05, 0x03, 0x04, 0x09, 0x2A, 0x01, 0x0B, 0x78,
-            0xC8, 0x1E, 0x03, 0x0D, 0x21, 0xB0, 0xEA, 0x01, 0x01, 0x01,
+            0x01, 0x03, 0x08, 0x03, 0x09, 0x2B, 0x2A, 0x01, 0x40, 0x78,
+            0xC8, 0x1E, 0x03, 0x30, 0x7C, 0xB0, 0xEA, 0x01, 0x01, 0x01,
         )
 
         val encoder = CompactFieldStreamEncoder()
@@ -61,7 +105,7 @@ class CompactFieldStreamTest {
         assertEquals(CfsResult.SUCCESS, encoder.beginStructure(CfsConcept.BOOT))
         assertEquals(CfsResult.SUCCESS, encoder.writeUnsigned(CfsNumeric.COUNTER, 42uL))
         assertEquals(CfsResult.SUCCESS, encoder.endStructure())
-        assertEquals(CfsResult.SUCCESS, encoder.writeUnsigned(CfsNumeric.UPTIME, 120uL))
+        assertEquals(CfsResult.SUCCESS, encoder.writeUnsigned(CfsNumeric.DURATION_SECONDS, 120uL))
         assertEquals(CfsResult.SUCCESS, encoder.writeUnsigned(200, 30uL))
         assertEquals(CfsResult.SUCCESS, encoder.beginStructure(CfsConcept.OUTPUT))
         assertEquals(CfsResult.SUCCESS, encoder.writeUnsigned(CfsNumeric.TEMPERATURE_CENTI_KELVIN, 30000uL))
@@ -78,7 +122,7 @@ class CompactFieldStreamTest {
             odometer.findFirstStructure(CfsConcept.BOOT)!!
                 .findFirstNumeric(CfsNumeric.COUNTER)?.asUnsigned(),
         )
-        assertEquals(120uL, odometer.findFirstNumeric(CfsNumeric.UPTIME)?.asUnsigned())
+        assertEquals(120uL, odometer.findFirstNumeric(CfsNumeric.DURATION_SECONDS)?.asUnsigned())
         val customField = odometer.children[2] as CompactFieldStreamDocument.CfsNode.Numeric
         assertEquals(200, customField.code)
         assertEquals(30uL, customField.asUnsigned())
@@ -92,9 +136,9 @@ class CompactFieldStreamTest {
     @Test
     fun droneOdometryGoldenVectorWithStructureSeparator() {
         val expected = bytesOf(
-            0x01, 0x03, 0x05, 0x03, 0x04, 0x09, 0x07, 0x01, 0x03, 0x09, 0x0C,
-            0x01, 0xC9, 0x64, 0x21, 0xB0, 0xEA, 0x01, 0x02, 0x03, 0x09, 0x0C,
-            0x02, 0xC9, 0xC8, 0x01, 0x21, 0x98, 0xF2, 0x01, 0x01, 0x01, 0x01,
+            0x01, 0x03, 0x08, 0x03, 0x09, 0x2B, 0x07, 0x01, 0x03, 0x49, 0x2C,
+            0x01, 0xC9, 0x64, 0x7C, 0xB0, 0xEA, 0x01, 0x02, 0x03, 0x49, 0x2C,
+            0x02, 0xC9, 0xC8, 0x01, 0x7C, 0x98, 0xF2, 0x01, 0x01, 0x01, 0x01,
         )
 
         val encoder = CompactFieldStreamEncoder()
@@ -139,7 +183,7 @@ class CompactFieldStreamTest {
 
     @Test
     fun schemaExampleWithSignedNegativeValueMatchesInertiaBytes() {
-        val expected = bytesOf(1, 3, 1, 9, 42, 3, 9, 12, 2, 33, 0xF7, 0xE8, 1, 35, 0x83, 0x7F, 1, 1)
+        val expected = bytesOf(1, 3, 1, 43, 42, 3, 73, 44, 2, 124, 0xF7, 0xE8, 1, 125, 0x83, 0x7F, 1, 1)
 
         val encoder = CompactFieldStreamEncoder()
         assertEquals(CfsResult.SUCCESS, encoder.writeVersion(1uL))
@@ -148,7 +192,7 @@ class CompactFieldStreamTest {
         assertEquals(CfsResult.SUCCESS, encoder.beginStructure(CfsConcept.MOTOR))
         assertEquals(CfsResult.SUCCESS, encoder.writeUnsigned(CfsNumeric.INDEX, 2uL))
         assertEquals(CfsResult.SUCCESS, encoder.writeUnsigned(CfsNumeric.TEMPERATURE_CENTI_KELVIN, 29815uL))
-        assertEquals(CfsResult.SUCCESS, encoder.writeSigned(CfsNumeric.TEMPERATURE_DIFFERENCE_CENTI_KELVIN, -125L))
+        assertEquals(CfsResult.SUCCESS, encoder.writeSigned(CfsNumeric.TEMPERATURE_DELTA_CENTI_KELVIN, -125L))
         assertEquals(CfsResult.SUCCESS, encoder.endStructure())
         assertEquals(CfsResult.SUCCESS, encoder.endStructure())
         assertEquals(CfsResult.SUCCESS, encoder.finish())
@@ -160,19 +204,21 @@ class CompactFieldStreamTest {
             .findFirstStructure(CfsConcept.DEVICE)!!
             .findFirstStructure(CfsConcept.MOTOR)!!
         assertEquals(29815uL, motor.findFirstNumeric(CfsNumeric.TEMPERATURE_CENTI_KELVIN)?.asUnsigned())
-        assertEquals(-125L, motor.findFirstNumeric(CfsNumeric.TEMPERATURE_DIFFERENCE_CENTI_KELVIN)?.asSigned())
-        assertTrue(parsed.document.formatPretty().contains("TemperatureDifferenceCentiKelvin = -125"))
+        assertEquals(-125L, motor.findFirstNumeric(CfsNumeric.TEMPERATURE_DELTA_CENTI_KELVIN)?.asSigned())
+        val pretty = parsed.document.formatPretty()
+        assertTrue(pretty.contains("TemperatureCentiKelvin = 298.15 K (25.00 °C)"))
+        assertTrue(pretty.contains("TemperatureDeltaCentiKelvin = -1.25 K"))
     }
 
     @Test
     fun bufferedOutputTelemetryGoldenVectorMatchesInertiaBytes() {
-        val expected = bytesOf(1, 3, 5, 9, 42, 11, 0xAC, 2, 1, 33, 0xF7, 0xE8, 1)
+        val expected = bytesOf(1, 3, 8, 43, 42, 64, 0xAC, 2, 1, 124, 0xF7, 0xE8, 1)
 
         val encoder = CompactFieldStreamEncoder()
         assertEquals(CfsResult.SUCCESS, encoder.writeVersion(1uL))
         assertEquals(CfsResult.SUCCESS, encoder.beginStructure(CfsConcept.ODOMETER))
         assertEquals(CfsResult.SUCCESS, encoder.writeUnsigned(CfsNumeric.COUNTER, 42uL))
-        assertEquals(CfsResult.SUCCESS, encoder.writeUnsigned(CfsNumeric.UPTIME, 300uL))
+        assertEquals(CfsResult.SUCCESS, encoder.writeUnsigned(CfsNumeric.DURATION_SECONDS, 300uL))
         assertEquals(CfsResult.SUCCESS, encoder.endStructure())
         assertEquals(CfsResult.SUCCESS, encoder.writeUnsigned(CfsNumeric.TEMPERATURE_CENTI_KELVIN, 29815uL))
         assertEquals(CfsResult.SUCCESS, encoder.finish())
@@ -184,12 +230,12 @@ class CompactFieldStreamTest {
         assertTrue(pretty.contains("CFS v1"))
         assertTrue(pretty.contains("Odometer {"))
         assertTrue(pretty.contains("Counter = 42"))
-        assertTrue(pretty.contains("Uptime = 300"))
-        assertTrue(pretty.contains("TemperatureCentiKelvin = 29815"))
+        assertTrue(pretty.contains("DurationSeconds = 300 s"))
+        assertTrue(pretty.contains("TemperatureCentiKelvin = 298.15 K (25.00 °C)"))
     }
 
     @Test
-    fun textByteArrayAndLayoutsRoundTrip() {
+    fun textByteArrayAndLayoutsRoundTripWithUnitFormatting() {
         val encoder = CompactFieldStreamEncoder()
         assertEquals(CfsResult.SUCCESS, encoder.writeVersion(1uL))
         assertEquals(CfsResult.SUCCESS, encoder.beginStructure(CfsConcept.IMU))
@@ -199,16 +245,23 @@ class CompactFieldStreamTest {
         assertEquals(CfsResult.SUCCESS, encoder.writeByteArray(ByteArray(0)))
         assertEquals(
             CfsResult.SUCCESS,
-            encoder.writeSignedLayout(CfsNumeric.EULER_ROLL_PITCH_YAW, longArrayOf(-120L, 0L, 981L)),
+            encoder.writeSignedLayout(CfsNumeric.EULER_CENTI_DEG_RPY, longArrayOf(-120L, 0L, 981L)),
         )
         assertEquals(
             CfsResult.SUCCESS,
-            encoder.writeUnsignedLayout(CfsNumeric.VECTOR2_XY, ulongArrayOf(640uL, 480uL)),
+            encoder.writeUnsignedLayout(CfsNumeric.DATE_YMD, ulongArrayOf(2026uL, 12uL, 20uL)),
         )
         assertEquals(
             CfsResult.SUCCESS,
-            encoder.writeSignedLayout(CfsNumeric.QUATERNION_XYZW, longArrayOf(-10L, 20L, -30L, 1000L)),
+            encoder.writeSignedLayout(CfsNumeric.QUATERNION_Q15_XYZW, longArrayOf(0L, 0L, 0L, 32768L)),
         )
+        assertEquals(
+            CfsResult.SUCCESS,
+            encoder.writeSignedLayout(CfsNumeric.GEO_LAT_LON_E7, longArrayOf(377749000L, -1224194000L)),
+        )
+        assertEquals(CfsResult.SUCCESS, encoder.writeUnsigned(CfsNumeric.BOOL, 1uL))
+        assertEquals(CfsResult.SUCCESS, encoder.writeUnsigned(CfsNumeric.FLAGS, 0xA5uL))
+        assertEquals(CfsResult.SUCCESS, encoder.writeSigned(CfsNumeric.SIGNAL_STRENGTH_DECI_DBM, -725L))
         assertEquals(CfsResult.SUCCESS, encoder.endStructure())
         assertEquals(CfsResult.SUCCESS, encoder.finish())
 
@@ -228,24 +281,89 @@ class CompactFieldStreamTest {
         )
         assertArrayEquals(
             longArrayOf(-120L, 0L, 981L),
-            (imu.children[4] as CompactFieldStreamDocument.CfsNode.Layout).asSignedComponents(),
+            imu.findFirstLayout(CfsNumeric.EULER_CENTI_DEG_RPY)?.asSignedComponents(),
         )
         assertTrue(
-            ulongArrayOf(640uL, 480uL).contentEquals(
-                (imu.children[5] as CompactFieldStreamDocument.CfsNode.Layout).asUnsignedComponents(),
+            ulongArrayOf(2026uL, 12uL, 20uL).contentEquals(
+                imu.findFirstLayout(CfsNumeric.DATE_YMD)?.asUnsignedComponents(),
             ),
         )
         assertArrayEquals(
-            longArrayOf(-10L, 20L, -30L, 1000L),
-            (imu.children[6] as CompactFieldStreamDocument.CfsNode.Layout).asSignedComponents(),
+            longArrayOf(0L, 0L, 0L, 32768L),
+            imu.findFirstLayout(CfsNumeric.QUATERNION_Q15_XYZW)?.asSignedComponents(),
         )
 
         val pretty = parsed.document.formatPretty()
         assertTrue(pretty.contains("Utf8 = \"IMU-α\""))
         assertTrue(pretty.contains("ByteArray[4] = DE AD BE EF"))
-        assertTrue(pretty.contains("EulerRollPitchYaw = [-120, 0, 981]"))
-        assertTrue(pretty.contains("Vector2XY = [640, 480]"))
-        assertTrue(pretty.contains("QuaternionXYZW = [-10, 20, -30, 1000]"))
+        assertTrue(pretty.contains("EulerCentiDegRPY = [-1.20°, 0.00°, 9.81°]"))
+        assertTrue(pretty.contains("DateYMD = 2026-12-20"))
+        assertTrue(pretty.contains("QuaternionQ15XYZW = [0.0000, 0.0000, 0.0000, 1.0000]"))
+        assertTrue(pretty.contains("GeoLatLonE7 = [37.7749000°, -122.4194000°]"))
+        assertTrue(pretty.contains("Bool = true"))
+        assertTrue(pretty.contains("Flags = 0xA5"))
+        assertTrue(pretty.contains("SignalStrengthDeciDbm = -72.5 dBm"))
+    }
+
+    @Test
+    fun wireBandUnknownCodesAreSkippableAndReservedMetaRejected() {
+        val stream = bytesOf(
+            1,
+            14, 2, 0xCA, 0xFE, // unknown Bytes code (8..15)
+            23, 1, 2, // unknown Layout2 code (16..23)
+            31, 3, 4, 5, // unknown Layout3 code (24..31)
+            39, 6, 7, 8, 9, // unknown Layout4 code (32..39)
+            190, 7, // unknown StandardScalar code (40..191)
+            250, 42, // ConsumerScalar code (192..255)
+        )
+
+        val parsed = CompactFieldStreamDocument.parse(stream) as CompactFieldStreamDocument.ParseResult.Valid
+        val doc = parsed.document
+        assertEquals(6, doc.children.size)
+
+        val unknownBytes = doc.children[0] as CompactFieldStreamDocument.CfsNode.Bytes
+        assertEquals(14, unknownBytes.code)
+        assertArrayEquals(bytesOf(0xCA, 0xFE), unknownBytes.data)
+
+        val l2 = doc.children[1] as CompactFieldStreamDocument.CfsNode.Layout
+        assertEquals(23, l2.code)
+        assertEquals(2, l2.componentCount)
+
+        val l3 = doc.children[2] as CompactFieldStreamDocument.CfsNode.Layout
+        assertEquals(31, l3.code)
+        assertEquals(3, l3.componentCount)
+
+        val l4 = doc.children[3] as CompactFieldStreamDocument.CfsNode.Layout
+        assertEquals(39, l4.code)
+        assertEquals(4, l4.componentCount)
+
+        val s1 = doc.children[4] as CompactFieldStreamDocument.CfsNode.Numeric
+        assertEquals(190, s1.code)
+        assertEquals(7uL, s1.asUnsigned())
+
+        val s2 = doc.children[5] as CompactFieldStreamDocument.CfsNode.Numeric
+        assertEquals(250, s2.code)
+        assertEquals(42uL, s2.asUnsigned())
+
+        val pretty = doc.formatPretty()
+        assertTrue(pretty.contains("Bytes#14[2] = CA FE"))
+        assertTrue(pretty.contains("Layout#23 = [1, 2]"))
+        assertTrue(pretty.contains("Field#190 = 7"))
+        assertTrue(pretty.contains("Field#250 = 42"))
+
+        // Reserved meta codes 4..7 must be rejected by decoder and encoder.
+        for (reservedMeta in CfsMeta.ENUM_COUNT..CfsWireBand.META_END) {
+            val bad = CompactFieldStreamDocument.parse(bytesOf(1, reservedMeta, 0))
+            assertTrue(bad is CompactFieldStreamDocument.ParseResult.Invalid)
+            assertEquals(CfsResult.INVALID_ARGUMENT, (bad as CompactFieldStreamDocument.ParseResult.Invalid).result)
+
+            val enc = CompactFieldStreamEncoder()
+            assertEquals(CfsResult.SUCCESS, enc.writeVersion(1uL))
+            assertEquals(CfsResult.INVALID_ARGUMENT, enc.writeUnsigned(reservedMeta, 0uL))
+            assertEquals(CfsResult.INVALID_ARGUMENT, enc.writeSigned(reservedMeta, 0L))
+            assertEquals(CfsResult.INVALID_ARGUMENT, enc.writeBytes(reservedMeta, byteArrayOf(1)))
+            assertEquals(CfsResult.INVALID_ARGUMENT, enc.writeUnsignedLayout(reservedMeta, ulongArrayOf(1uL, 2uL)))
+        }
     }
 
     @Test
@@ -262,7 +380,7 @@ class CompactFieldStreamTest {
         // Root-level End/Separator invalid
         assertEquals(CfsResult.INVALID_STRUCTURE, encoder.endStructure())
         assertEquals(CfsResult.INVALID_STRUCTURE, encoder.nextStructure())
-        // Invalid scalar codes (meta or length-delimited or layout)
+        // Invalid scalar codes (meta, length-delimited, or layout)
         assertEquals(CfsResult.INVALID_ARGUMENT, encoder.writeUnsigned(CfsMeta.STRUCTURE_BEGIN.code, 1uL))
         assertEquals(CfsResult.INVALID_ARGUMENT, encoder.writeUnsigned(CfsNumeric.UTF8, 1uL))
         assertEquals(CfsResult.INVALID_ARGUMENT, encoder.writeUnsigned(CfsNumeric.VECTOR3_XYZ, 1uL))
@@ -324,5 +442,50 @@ class CompactFieldStreamTest {
         assertEquals(CfsResult.SUCCESS, decoder.readVersion().result)
         assertEquals(CfsResult.INVALID_STATE, decoder.readVersion().result)
         assertEquals(CfsResult.END, decoder.next().result)
+    }
+
+    @Test
+    fun integerFixedPointFormattingDateTimeAndConsumerConcept() {
+        val encoder = CompactFieldStreamEncoder()
+        assertEquals(CfsResult.SUCCESS, encoder.writeVersion(1uL))
+        // 2-byte consumer concept (4096 = 0x80 0x20 in ULEB128)
+        assertEquals(CfsResult.SUCCESS, encoder.beginStructure(CfsWireBand.CONSUMER_CONCEPT_BEGIN))
+        assertEquals(CfsResult.SUCCESS, encoder.beginStructure(CfsConcept.START))
+        assertEquals(
+            CfsResult.SUCCESS,
+            encoder.writeUnsignedLayout(
+                CfsNumeric.DATE_TIME_YMD_SECONDS,
+                ulongArrayOf(2026uL, 3uL, 15uL, 52205uL),
+            ),
+        )
+        assertEquals(CfsResult.SUCCESS, encoder.endStructure())
+        assertEquals(CfsResult.SUCCESS, encoder.writeUnsigned(CfsNumeric.FRACTION_UNSIGNED_8, 255uL))
+        assertEquals(CfsResult.SUCCESS, encoder.writeSigned(CfsNumeric.FRACTION_SIGNED_16, -16384L))
+        assertEquals(CfsResult.SUCCESS, encoder.writeUnsigned(CfsNumeric.TEMPERATURE_CENTI_KELVIN, 0uL))
+        assertEquals(CfsResult.SUCCESS, encoder.writeSigned(CfsNumeric.TEMPERATURE_DELTA_CENTI_KELVIN, -5L))
+        assertEquals(
+            CfsResult.SUCCESS,
+            encoder.writeSignedLayout(CfsNumeric.QUATERNION_Q15_XYZW, longArrayOf(-16384L, 0L, 16384L, 32768L)),
+        )
+        assertEquals(CfsResult.SUCCESS, encoder.endStructure())
+        assertEquals(CfsResult.SUCCESS, encoder.finish())
+
+        val bytes = encoder.toByteArray()
+        // Version(1), StructureBeginId(3), ConceptId(4096 -> 0x80 0x20)
+        assertEquals(0x01.toByte(), bytes[0])
+        assertEquals(0x03.toByte(), bytes[1])
+        assertEquals(0x80.toByte(), bytes[2])
+        assertEquals(0x20.toByte(), bytes[3])
+
+        val parsed = CompactFieldStreamDocument.parse(bytes) as CompactFieldStreamDocument.ParseResult.Valid
+        val pretty = parsed.document.formatPretty()
+        assertTrue(pretty.contains("Concept#4096 {"))
+        assertTrue(pretty.contains("Start {"))
+        assertTrue(pretty.contains("DateTimeYmdSeconds = 2026-03-15 14:30:05"))
+        assertTrue(pretty.contains("FractionUnsigned8 = 100.0% (255)"))
+        assertTrue(pretty.contains("FractionSigned16 = -50.0% (-16384)"))
+        assertTrue(pretty.contains("TemperatureCentiKelvin = 0.00 K (-273.15 °C)"))
+        assertTrue(pretty.contains("TemperatureDeltaCentiKelvin = -0.05 K"))
+        assertTrue(pretty.contains("QuaternionQ15XYZW = [-0.5000, 0.0000, 0.5000, 1.0000]"))
     }
 }

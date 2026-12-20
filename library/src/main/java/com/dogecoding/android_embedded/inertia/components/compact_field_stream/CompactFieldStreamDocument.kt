@@ -9,8 +9,8 @@ import java.util.Locale
  * and application-level decoding.
  *
  * Wire decoding delegates strictly to [CompactFieldStreamDecoder], preserving exact Inertia wire
- * semantics (including anonymous structures opened by [CfsMeta.STRUCTURE_SEPARATOR] and deferred
- * signed/unsigned interpretation of raw LEB128 payloads).
+ * semantics (including anonymous structures opened by [CfsMeta.STRUCTURE_SEPARATOR], banded
+ * unknown-entry framing, and deferred signed/unsigned interpretation of raw LEB128 payloads).
  */
 data class CompactFieldStreamDocument(
     val version: ULong,
@@ -46,6 +46,9 @@ data class CompactFieldStreamDocument(
 
             fun findFirstNumeric(code: CfsNumeric): Numeric? =
                 children.filterIsInstance<Numeric>().firstOrNull { it.code == code.code }
+
+            fun findFirstLayout(code: CfsNumeric): Layout? =
+                children.filterIsInstance<Layout>().firstOrNull { it.code == code.code }
 
             fun findFirstText(): Text? =
                 children.filterIsInstance<Text>().firstOrNull()
@@ -142,14 +145,18 @@ data class CompactFieldStreamDocument(
 
         data class Bytes(
             val data: ByteArray,
+            val code: Int = CfsNumeric.BYTE_ARRAY.code,
         ) : CfsNode() {
+            val vocabulary: CfsNumeric?
+                get() = CfsNumeric.fromCode(code)
+
             override fun equals(other: Any?): Boolean {
                 if (this === other) return true
                 if (other !is Bytes) return false
-                return data.contentEquals(other.data)
+                return code == other.code && data.contentEquals(other.data)
             }
 
-            override fun hashCode(): Int = data.contentHashCode()
+            override fun hashCode(): Int = 31 * code + data.contentHashCode()
         }
     }
 
@@ -229,7 +236,7 @@ data class CompactFieldStreamDocument(
                                 }
 
                                 null -> return ParseResult.Invalid(
-                                    CfsResult.INVALID_STRUCTURE,
+                                    CfsResult.INVALID_ARGUMENT,
                                     "Unknown meta code: ${entry.code}",
                                 )
                             }
@@ -258,7 +265,7 @@ data class CompactFieldStreamDocument(
                                 if (entry.code == CfsNumeric.UTF8.code) {
                                     currentChildren().add(CfsNode.Text(String(raw, Charsets.UTF_8), raw))
                                 } else {
-                                    currentChildren().add(CfsNode.Bytes(raw))
+                                    currentChildren().add(CfsNode.Bytes(raw, code = entry.code))
                                 }
                             }
 
@@ -307,15 +314,13 @@ data class CompactFieldStreamDocument(
                 is CfsNode.Numeric -> {
                     val vocab = node.vocabulary
                     val label = vocab?.displayName ?: "Field#${node.code}"
-                    val valueText = formatNumericValue(node, vocab)
-                    append(label).append(" = ").append(valueText)
+                    append(label).append(" = ").append(formatNumericValue(node, vocab))
                 }
 
                 is CfsNode.Layout -> {
                     val vocab = node.vocabulary
                     val label = vocab?.displayName ?: "Layout#${node.code}"
-                    val componentsText = formatLayoutValues(node, vocab)
-                    append(label).append(" = ").append(componentsText)
+                    append(label).append(" = ").append(formatLayoutValues(node, vocab))
                 }
 
                 is CfsNode.Text -> {
@@ -323,18 +328,94 @@ data class CompactFieldStreamDocument(
                 }
 
                 is CfsNode.Bytes -> {
+                    val label = node.vocabulary?.displayName ?: "Bytes#${node.code}"
                     val hex = node.data.joinToString(" ") { b ->
                         String.format(Locale.US, "%02X", b.toInt() and 0xFF)
                     }
-                    append("ByteArray[").append(node.data.size).append("] = ").append(hex)
+                    append(label).append('[').append(node.data.size).append("] = ").append(hex)
                 }
             }
         }
 
         private fun formatNumericValue(node: CfsNode.Numeric, vocab: CfsNumeric?): String {
-            if (vocab?.prefersSignedDisplay == true) {
-                node.asSigned()?.let { return it.toString() }
+            if (vocab != null) {
+                when (vocab) {
+                    CfsNumeric.BOOL -> {
+                        node.asUnsigned()?.let { v ->
+                            return when (v) {
+                                0uL -> "false"
+                                1uL -> "true"
+                                else -> v.toString()
+                            }
+                        }
+                    }
+
+                    CfsNumeric.FLAGS -> {
+                        node.asUnsigned()?.let { v ->
+                            return "0x" + v.toString(16).uppercase(Locale.US)
+                        }
+                    }
+
+                    CfsNumeric.TEMPERATURE_CENTI_KELVIN -> {
+                        node.asUnsigned()?.let { raw ->
+                            val kelvinText = formatUnsignedFixedDecimal(raw, decimalPlaces = 2)
+                            if (raw <= Long.MAX_VALUE.toULong()) {
+                                val celsiusText = formatSignedFixedDecimal(
+                                    raw.toLong() - ABSOLUTE_ZERO_CENTI_KELVIN,
+                                    decimalPlaces = 2,
+                                )
+                                return "$kelvinText K ($celsiusText °C)"
+                            }
+                            return "$kelvinText K"
+                        }
+                    }
+
+                    CfsNumeric.FRACTION_UNSIGNED_8,
+                    CfsNumeric.FRACTION_UNSIGNED_16,
+                    CfsNumeric.FRACTION_UNSIGNED_32 -> {
+                        node.asUnsigned()?.let { raw ->
+                            val pct = formatUnsignedPercentTenths(raw, vocab.fractionDenominator)
+                            return if (pct != null) "$pct ($raw)" else raw.toString()
+                        }
+                    }
+
+                    CfsNumeric.FRACTION_SIGNED_8,
+                    CfsNumeric.FRACTION_SIGNED_16,
+                    CfsNumeric.FRACTION_SIGNED_32 -> {
+                        node.asSigned()?.let { raw ->
+                            val pct = formatSignedPercentTenths(raw, vocab.fractionDenominator)
+                            return if (pct != null) "$pct ($raw)" else raw.toString()
+                        }
+                    }
+
+                    else -> {
+                        val unit = vocab.unitSymbol
+                        if (vocab.decimalPlaces > 0) {
+                            val formatted = if (vocab.isSigned) {
+                                node.asSigned()?.let { formatSignedFixedDecimal(it, vocab.decimalPlaces) }
+                            } else {
+                                node.asUnsigned()?.let { formatUnsignedFixedDecimal(it, vocab.decimalPlaces) }
+                            }
+                            if (formatted != null) {
+                                return when {
+                                    unit == null -> formatted
+                                    unit == "°" -> "$formatted$unit"
+                                    else -> "$formatted $unit"
+                                }
+                            }
+                        } else if (vocab.isSigned) {
+                            node.asSigned()?.let { v ->
+                                return if (unit != null) "$v $unit" else v.toString()
+                            }
+                        } else {
+                            node.asUnsigned()?.let { v ->
+                                return if (unit != null) "$v $unit" else v.toString()
+                            }
+                        }
+                    }
+                }
             }
+
             node.asUnsigned()?.let { return it.toString() }
             node.asSigned()?.let { return it.toString() }
             return node.rawBytes.joinToString(" ") { b ->
@@ -344,12 +425,151 @@ data class CompactFieldStreamDocument(
 
         @OptIn(ExperimentalUnsignedTypes::class)
         private fun formatLayoutValues(node: CfsNode.Layout, vocab: CfsNumeric?): String {
-            if (vocab?.prefersSignedDisplay == true) {
-                node.asSignedComponents()?.let { return it.joinToString(prefix = "[", postfix = "]") }
+            when (vocab) {
+                CfsNumeric.DATE_YMD -> {
+                    node.asUnsignedComponents()?.let { c ->
+                        if (c.size == 3) {
+                            val y = c[0].toString().padStart(4, '0')
+                            val m = c[1].toString().padStart(2, '0')
+                            val d = c[2].toString().padStart(2, '0')
+                            return "$y-$m-$d"
+                        }
+                    }
+                }
+
+                CfsNumeric.DATE_TIME_YMD_SECONDS -> {
+                    node.asUnsignedComponents()?.let { c ->
+                        if (c.size == 4) {
+                            val y = c[0].toString().padStart(4, '0')
+                            val m = c[1].toString().padStart(2, '0')
+                            val d = c[2].toString().padStart(2, '0')
+                            val secOfDay = c[3]
+                            if (secOfDay < 86400uL) {
+                                val hh = (secOfDay / 3600uL).toString().padStart(2, '0')
+                                val mm = ((secOfDay % 3600uL) / 60uL).toString().padStart(2, '0')
+                                val ss = (secOfDay % 60uL).toString().padStart(2, '0')
+                                return "$y-$m-$d $hh:$mm:$ss"
+                            }
+                            return "$y-$m-$d +${secOfDay}s"
+                        }
+                    }
+                }
+
+                CfsNumeric.RGB_888 -> {
+                    node.asUnsignedComponents()?.let { c ->
+                        if (c.size == 3) {
+                            return "rgb(${c[0]}, ${c[1]}, ${c[2]})"
+                        }
+                    }
+                }
+
+                CfsNumeric.RGBA_8888 -> {
+                    node.asUnsignedComponents()?.let { c ->
+                        if (c.size == 4) {
+                            return "rgba(${c[0]}, ${c[1]}, ${c[2]}, ${c[3]})"
+                        }
+                    }
+                }
+
+                CfsNumeric.GEO_LAT_LON_E7 -> {
+                    node.asSignedComponents()?.let { c ->
+                        if (c.size == 2) {
+                            val lat = formatSignedFixedDecimal(c[0], decimalPlaces = 7)
+                            val lon = formatSignedFixedDecimal(c[1], decimalPlaces = 7)
+                            return "[$lat°, $lon°]"
+                        }
+                    }
+                }
+
+                CfsNumeric.EULER_CENTI_DEG_RPY -> {
+                    node.asSignedComponents()?.let { c ->
+                        if (c.size == 3) {
+                            val r = formatSignedFixedDecimal(c[0], decimalPlaces = 2)
+                            val p = formatSignedFixedDecimal(c[1], decimalPlaces = 2)
+                            val y = formatSignedFixedDecimal(c[2], decimalPlaces = 2)
+                            return "[$r°, $p°, $y°]"
+                        }
+                    }
+                }
+
+                CfsNumeric.QUATERNION_Q15_XYZW -> {
+                    node.asSignedComponents()?.let { c ->
+                        if (c.size == 4) {
+                            val parts = c.map { formatQ15FourDecimals(it) }
+                            return parts.joinToString(prefix = "[", postfix = "]")
+                        }
+                    }
+                }
+
+                else -> Unit
             }
-            node.asUnsignedComponents()?.let { return it.joinToString(prefix = "[", postfix = "]") }
-            node.asSignedComponents()?.let { return it.joinToString(prefix = "[", postfix = "]") }
+
+            val suffix = vocab?.unitSymbol?.let { " $it" } ?: ""
+            if (vocab?.isSigned == true) {
+                node.asSignedComponents()?.let {
+                    return it.joinToString(prefix = "[", postfix = "]$suffix")
+                }
+            }
+            node.asUnsignedComponents()?.let {
+                return it.joinToString(prefix = "[", postfix = "]$suffix")
+            }
+            node.asSignedComponents()?.let {
+                return it.joinToString(prefix = "[", postfix = "]$suffix")
+            }
             return "[]"
+        }
+
+        private const val ABSOLUTE_ZERO_CENTI_KELVIN: Long = 27315L
+
+        private fun pow10ULong(exponent: Int): ULong {
+            var result = 1uL
+            repeat(exponent) { result *= 10uL }
+            return result
+        }
+
+        private fun formatUnsignedFixedDecimal(value: ULong, decimalPlaces: Int): String {
+            if (decimalPlaces <= 0) return value.toString()
+            val divisor = pow10ULong(decimalPlaces)
+            val whole = value / divisor
+            val frac = (value % divisor).toString().padStart(decimalPlaces, '0')
+            return "$whole.$frac"
+        }
+
+        private fun formatSignedFixedDecimal(value: Long, decimalPlaces: Int): String {
+            val negative = value < 0L
+            val magnitude = if (negative) 0uL - value.toULong() else value.toULong()
+            val formatted = formatUnsignedFixedDecimal(magnitude, decimalPlaces)
+            return if (negative) "-$formatted" else formatted
+        }
+
+        private fun formatUnsignedPercentTenths(numerator: ULong, denominator: ULong): String? {
+            if (denominator == 0uL) return null
+            val wholeQuotient = numerator / denominator
+            if (wholeQuotient > ULong.MAX_VALUE / 1000uL - 1uL) return null
+            val remainder = numerator % denominator
+            val scaledTenths = wholeQuotient * 1000uL +
+                (remainder * 1000uL + denominator / 2uL) / denominator
+            return formatUnsignedFixedDecimal(scaledTenths, decimalPlaces = 1) + "%"
+        }
+
+        private fun formatSignedPercentTenths(numerator: Long, denominator: ULong): String? {
+            if (denominator == 0uL) return null
+            val negative = numerator < 0L
+            val magnitude = if (negative) 0uL - numerator.toULong() else numerator.toULong()
+            val formatted = formatUnsignedPercentTenths(magnitude, denominator) ?: return null
+            return if (negative && formatted != "0.0%") "-$formatted" else formatted
+        }
+
+        private fun formatQ15FourDecimals(raw: Long): String {
+            val negative = raw < 0L
+            val magnitude = if (negative) 0uL - raw.toULong() else raw.toULong()
+            val denom = 32768uL
+            val wholeQuotient = magnitude / denom
+            if (wholeQuotient > ULong.MAX_VALUE / 10000uL - 1uL) return raw.toString()
+            val remainder = magnitude % denom
+            val scaled = wholeQuotient * 10000uL + (remainder * 10000uL + denom / 2uL) / denom
+            val formatted = formatUnsignedFixedDecimal(scaled, decimalPlaces = 4)
+            return if (negative && formatted != "0.0000") "-$formatted" else formatted
         }
     }
 }

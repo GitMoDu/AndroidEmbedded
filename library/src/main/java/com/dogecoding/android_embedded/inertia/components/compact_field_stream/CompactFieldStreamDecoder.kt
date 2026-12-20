@@ -99,7 +99,7 @@ class CompactFieldStreamDecoder(
         val absOffset = startOffset + offset
         val code = buffer[absOffset].toInt() and 0xFF
 
-        if (CompactFieldStreamVocabulary.isLengthDelimited(code)) {
+        if (CfsWireBand.isLengthDelimitedCode(code)) {
             val available = length - offset - 1
             if (available == 0) return NextResult(CfsResult.TRUNCATED)
             val byteLen = buffer[absOffset + 1].toInt() and 0xFF
@@ -116,7 +116,7 @@ class CompactFieldStreamDecoder(
             return NextResult(CfsResult.SUCCESS, entry)
         }
 
-        val layoutCount = CompactFieldStreamVocabulary.fixedComponentCount(code)
+        val layoutCount = CfsWireBand.fixedLayoutComponentCount(code)
         if (layoutCount != 0) {
             val dataOffset = absOffset + 1
             val available = length - offset - 1
@@ -138,7 +138,10 @@ class CompactFieldStreamDecoder(
             return NextResult(CfsResult.SUCCESS, entry)
         }
 
-        val isMeta = code < CfsMeta.ENUM_COUNT
+        val isMeta = CfsWireBand.isMetaCode(code)
+        if (isMeta && !CfsWireBand.isDefinedMetaCode(code)) {
+            return NextResult(CfsResult.INVALID_ARGUMENT)
+        }
         val isBegin = isMeta && (code == CfsMeta.STRUCTURE_BEGIN.code || code == CfsMeta.STRUCTURE_BEGIN_ID.code)
         if (isMeta &&
             (code == CfsMeta.STRUCTURE_END.code || code == CfsMeta.STRUCTURE_SEPARATOR.code) &&

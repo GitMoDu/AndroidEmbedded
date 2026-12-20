@@ -59,7 +59,7 @@ class OpticalFlashWaveformTest {
         assertThat(doc.version).isEqualTo(1UL)
         val odometer = doc.findFirstStructure(CfsConcept.ODOMETER)!!
         assertThat(odometer.findFirstNumeric(CfsNumeric.COUNTER)?.asUnsigned()).isEqualTo(42UL)
-        assertThat(odometer.findFirstNumeric(CfsNumeric.UPTIME)?.asUnsigned()).isEqualTo(3600UL)
+        assertThat(odometer.findFirstNumeric(CfsNumeric.DURATION_SECONDS)?.asUnsigned()).isEqualTo(3600UL)
         val temp = doc.children[1] as CompactFieldStreamDocument.CfsNode.Numeric
         assertThat(temp.vocabulary).isEqualTo(CfsNumeric.TEMPERATURE_CENTI_KELVIN)
         assertThat(temp.asUnsigned()).isEqualTo(29815UL)

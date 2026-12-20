@@ -104,6 +104,12 @@ class CompactFieldStreamEncoder(
 
     fun writeSigned(code: CfsNumeric, value: Long): CfsResult = writeSigned(code.code, value)
 
+    fun writeBytes(code: Int, bytes: ByteArray): CfsResult =
+        writeLengthDelimited(code, bytes)
+
+    fun writeBytes(code: CfsNumeric, bytes: ByteArray): CfsResult =
+        writeLengthDelimited(code.code, bytes)
+
     fun writeText(text: String): CfsResult = writeText(text.toByteArray(Charsets.UTF_8))
 
     fun writeText(utf8Bytes: ByteArray): CfsResult =
@@ -115,8 +121,8 @@ class CompactFieldStreamEncoder(
     @OptIn(ExperimentalUnsignedTypes::class)
     fun writeUnsignedLayout(code: Int, values: ULongArray): CfsResult {
         if (!hasVersion || finished) return CfsResult.INVALID_STATE
-        val expected = CompactFieldStreamVocabulary.fixedComponentCount(code)
-        if (code < CfsMeta.ENUM_COUNT || code > 0xFF || expected == 0 || values.size != expected) {
+        val expected = CfsWireBand.fixedLayoutComponentCount(code)
+        if (expected == 0 || values.size != expected) {
             return CfsResult.INVALID_ARGUMENT
         }
         val scratch = ByteArray(4 * Uleb128.MAX_ENCODED_SIZE)
@@ -140,8 +146,8 @@ class CompactFieldStreamEncoder(
 
     fun writeSignedLayout(code: Int, values: LongArray): CfsResult {
         if (!hasVersion || finished) return CfsResult.INVALID_STATE
-        val expected = CompactFieldStreamVocabulary.fixedComponentCount(code)
-        if (code < CfsMeta.ENUM_COUNT || code > 0xFF || expected == 0 || values.size != expected) {
+        val expected = CfsWireBand.fixedLayoutComponentCount(code)
+        if (expected == 0 || values.size != expected) {
             return CfsResult.INVALID_ARGUMENT
         }
         val scratch = ByteArray(4 * Sleb128.MAX_ENCODED_SIZE)
@@ -170,9 +176,7 @@ class CompactFieldStreamEncoder(
     }
 
     private fun isValidScalarCode(code: Int): Boolean =
-        code in CfsMeta.ENUM_COUNT..0xFF &&
-            CompactFieldStreamVocabulary.fixedComponentCount(code) == 0 &&
-            !CompactFieldStreamVocabulary.isLengthDelimited(code)
+        CfsWireBand.isScalarCode(code)
 
     private fun writeUnsignedValue(code: Int, value: ULong): CfsResult {
         val length = Uleb128.getEncodedSize(value)
@@ -198,6 +202,7 @@ class CompactFieldStreamEncoder(
 
     private fun writeLengthDelimited(code: Int, bytes: ByteArray): CfsResult {
         if (!hasVersion || finished) return CfsResult.INVALID_STATE
+        if (!CfsWireBand.isLengthDelimitedCode(code)) return CfsResult.INVALID_ARGUMENT
         if (bytes.size > MAX_LENGTH_DELIMITED_BYTES) return CfsResult.VALUE_OUT_OF_RANGE
         val capCheck = ensureCapacity(2 + bytes.size)
         if (capCheck != CfsResult.SUCCESS) return capCheck
