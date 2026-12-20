@@ -6,13 +6,15 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Vibrator
 import android.os.VibratorManager
-import androidx.activity.enableEdgeToEdge
-import androidx.appcompat.app.AppCompatActivity
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.dogecoding.android_core.haptic.HapticEngine
-import com.dogecoding.android_embedded.sample.databinding.ActivityHapticDemoBinding
+import com.dogecoding.android_embedded.sample.applySystemBarInsets
+import com.dogecoding.android_embedded.sample.databinding.FragmentHapticDemoBinding
+import com.dogecoding.android_embedded.sample.navigateBack
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -23,37 +25,31 @@ import java.util.Locale
 /**
  * Interactive test bench for [HapticEngine] / [com.dogecoding.android_core.haptic.HapticDAC].
  */
-class HapticDemoActivity : AppCompatActivity() {
+class HapticDemoFragment : Fragment() {
 
-    private lateinit var binding: ActivityHapticDemoBinding
+    private var _binding: FragmentHapticDemoBinding? = null
+    private val binding get() = _binding!!
+
     private lateinit var hapticEngine: HapticEngine
 
     private var sequenceJob: Job? = null
     private val history = ArrayDeque<String>()
     private val timeFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
-        super.onCreate(savedInstanceState)
-        binding = ActivityHapticDemoBinding.inflate(layoutInflater)
-        setContentView(binding.root)
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?,
+    ): View {
+        _binding = FragmentHapticDemoBinding.inflate(inflater, container, false)
+        return binding.root
+    }
 
-        val baseLeft = binding.rootLayout.paddingLeft
-        val baseTop = binding.rootLayout.paddingTop
-        val baseRight = binding.rootLayout.paddingRight
-        val baseBottom = binding.rootLayout.paddingBottom
-        ViewCompat.setOnApplyWindowInsetsListener(binding.rootLayout) { v, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            v.setPadding(
-                baseLeft + bars.left,
-                baseTop + bars.top,
-                baseRight + bars.right,
-                baseBottom + bars.bottom,
-            )
-            insets
-        }
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        binding.rootLayout.applySystemBarInsets()
 
-        hapticEngine = HapticEngine.getInstance(applicationContext)
+        hapticEngine = HapticEngine.getInstance(requireContext().applicationContext)
         populateHardwareInfo()
         setupControls()
     }
@@ -65,12 +61,19 @@ class HapticDemoActivity : AppCompatActivity() {
         hapticEngine.onStop()
     }
 
+    override fun onDestroyView() {
+        super.onDestroyView()
+        sequenceJob?.cancel()
+        _binding = null
+    }
+
     private fun populateHardwareInfo() {
+        val context = requireContext()
         val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+            (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
         } else {
             @Suppress("DEPRECATION")
-            getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+            context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
         }
         val hasVib = vibrator.hasVibrator()
         val hasAmp = vibrator.hasAmplitudeControl()
@@ -85,7 +88,7 @@ class HapticDemoActivity : AppCompatActivity() {
 
     @SuppressLint("MissingPermission")
     private fun setupControls() {
-        binding.backButton.setOnClickListener { finish() }
+        binding.backButton.setOnClickListener { navigateBack() }
 
         binding.enabledSwitch.isChecked = hapticEngine.getHapticFeedbackEnabled()
         binding.enabledSwitch.setOnCheckedChangeListener { _, isChecked ->
@@ -152,7 +155,7 @@ class HapticDemoActivity : AppCompatActivity() {
     private fun runSequence(label: String, block: suspend () -> Unit) {
         sequenceJob?.cancel()
         appendHistory("Sequence: $label")
-        sequenceJob = lifecycleScope.launch {
+        sequenceJob = viewLifecycleOwner.lifecycleScope.launch {
             block()
         }
     }
@@ -163,6 +166,6 @@ class HapticDemoActivity : AppCompatActivity() {
         while (history.size > 12) {
             history.removeLast()
         }
-        binding.historyLogText.text = history.joinToString("\n")
+        _binding?.historyLogText?.text = history.joinToString("\n")
     }
 }

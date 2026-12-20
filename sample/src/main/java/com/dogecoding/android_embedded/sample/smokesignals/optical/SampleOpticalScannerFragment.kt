@@ -1,4 +1,4 @@
-package com.dogecoding.android_embedded.sample.optical
+package com.dogecoding.android_embedded.sample.smokesignals.optical
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -20,12 +20,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.dogecoding.android_embedded.R as LibraryR
-import com.dogecoding.android_embedded.inertia.components.odometry.OdometryRecordParser
-import com.dogecoding.android_embedded.inertia.components.optical_output.protocol.CapturedOpticalPacket
-import com.dogecoding.android_embedded.inertia.components.optical_output.ui.OpticalScannerConfig
-import com.dogecoding.android_embedded.inertia.components.optical_output.ui.OpticalScannerFragment
+import com.dogecoding.android_embedded.inertia.components.compact_field_stream.CompactFieldStreamDocument
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.protocol.CapturedOpticalPacket
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.ui.OpticalScannerConfig
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.ui.OpticalScannerFragment
 import com.dogecoding.android_embedded.sample.R
 import com.dogecoding.android_embedded.sample.databinding.ViewSamplePacketCardBinding
+import com.dogecoding.android_embedded.sample.navigateBack
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -62,7 +63,7 @@ class SamplePacketInspectorViewModel : ViewModel() {
  * Sample firmware-bench scanner built on top of [OpticalScannerFragment].
  *
  * Adds a raw Layer 1 packet inspector card (Fletcher-16 wire metadata, auto-parsed
- * [OdometryRecordParser] summary or printable UTF-8, and selectable hex bytes) plus a top-bar
+ * [CompactFieldStreamDocument] tree or printable UTF-8, plus selectable hex bytes) and a top-bar
  * `RST` action to clear debug buffers and the packet card.
  */
 class SampleOpticalScannerFragment : OpticalScannerFragment() {
@@ -72,13 +73,13 @@ class SampleOpticalScannerFragment : OpticalScannerFragment() {
     private val timeFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
 
     override val scannerConfig: OpticalScannerConfig = OpticalScannerConfig(
-        title = "OpticalOutput Scanner",
-        targetLabel = "OpticalOutput LEDs",
+        title = "SmokeSignals Optical Scanner",
+        targetLabel = "SmokeSignals LEDs",
         targetLabelShort = "transmitter",
-        debugReportTitle = "OpticalOutput Scanner Debug",
-        debugLogTag = "OpticalScanner",
+        debugReportTitle = "SmokeSignals Optical Debug",
+        debugLogTag = "SmokeSignalsOptical",
         permissionRationale =
-            "Camera permission is required to scan OpticalOutput LEDs and screen strips.",
+            "Camera permission is required to scan SmokeSignals Optical LEDs and screen strips.",
     )
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -93,7 +94,7 @@ class SampleOpticalScannerFragment : OpticalScannerFragment() {
     }
 
     override fun onNavigateBack() {
-        requireActivity().finish()
+        navigateBack()
     }
 
     override fun onConfigureTopBarActions(container: LinearLayout) {
@@ -142,7 +143,7 @@ class SampleOpticalScannerFragment : OpticalScannerFragment() {
                 requireContext().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             clipboard.setPrimaryClip(
                 ClipData.newPlainText(
-                    "OpticalOutput Packet",
+                    "SmokeSignals Packet",
                     "${state.headerText}\n${state.detailsText}",
                 ),
             )
@@ -191,37 +192,15 @@ class SampleOpticalScannerFragment : OpticalScannerFragment() {
             }
 
             val payload = packet.payloadBytes
-            when (val odo = OdometryRecordParser.parse(payload)) {
-                is OdometryRecordParser.ParseResult.Valid -> {
-                    val h = odo.header
-                    val b = odo.base
-                    append(
-                        String.format(
-                            Locale.US,
-                            "\n[VersionedRecord v%d size=%d B CRC32=0x%08X OK]",
-                            h.version,
-                            h.payloadSize,
-                            h.checksum.toInt(),
-                        ),
-                    )
-                    append(
-                        String.format(
-                            Locale.US,
-                            "\nOdometryBase: start=%04d-%02d-%02d  boots=%s  uptime=%ss  ext=%d B",
-                            b.startDate.year,
-                            b.startDate.month,
-                            b.startDate.day,
-                            b.bootCounter.toString(),
-                            b.upTimeSeconds.toString(),
-                            odo.installationPayload.size,
-                        ),
-                    )
-                }
-
-                is OdometryRecordParser.ParseResult.Invalid -> {
-                    if (isPrintableAscii(payload)) {
-                        append("\nutf8: \"").append(String(payload, Charsets.UTF_8)).append('"')
+            if (isPrintableAscii(payload)) {
+                append("\nutf8: \"").append(String(payload, Charsets.UTF_8)).append('"')
+            } else {
+                when (val cfs = CompactFieldStreamDocument.parse(payload)) {
+                    is CompactFieldStreamDocument.ParseResult.Valid -> {
+                        append('\n').append(cfs.document.formatPretty())
                     }
+
+                    is CompactFieldStreamDocument.ParseResult.Invalid -> Unit
                 }
             }
             append("\nhex: ").append(formatHex(payload))

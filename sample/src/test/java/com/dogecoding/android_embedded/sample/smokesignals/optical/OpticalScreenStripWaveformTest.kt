@@ -1,10 +1,10 @@
-package com.dogecoding.android_embedded.sample.optical
+package com.dogecoding.android_embedded.sample.smokesignals.optical
 
-import com.dogecoding.android_embedded.inertia.components.optical_output.protocol.DiscoveryProtocol
-import com.dogecoding.android_embedded.inertia.components.optical_output.protocol.FourBFiveB
-import com.dogecoding.android_embedded.inertia.components.optical_output.protocol.FramerEvent
-import com.dogecoding.android_embedded.inertia.components.optical_output.protocol.OpticalPacketFramer
-import com.dogecoding.android_embedded.inertia.components.optical_output.protocol.OpticalProfile
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.protocol.DiscoveryProtocol
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.protocol.FourBFiveB
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.protocol.FramerEvent
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.protocol.OpticalPacketFramer
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.protocol.OpticalProfile
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 
@@ -25,7 +25,7 @@ class OpticalScreenStripWaveformTest {
 
     @Test
     fun rgb8Region_roundTripsThroughParallelSymbolFramer() {
-        val payload = "RGB-8x 384bps OpticalOutput v1 payload!".toByteArray(Charsets.UTF_8)
+        val payload = "RGB-8x 384bps SmokeSignals Optical v1 payload!".toByteArray(Charsets.UTF_8)
         val wireBytes = OpticalBurstEncoder.buildValidatedFrame(payload)
         val waveform = OpticalScreenStripEncoder.encode(OpticalProfile.RGB_8, wireBytes)
 

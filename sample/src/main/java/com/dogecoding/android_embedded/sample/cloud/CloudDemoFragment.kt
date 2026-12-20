@@ -4,21 +4,23 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Bundle
+import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.widget.TextView
 import android.widget.Toast
-import androidx.activity.enableEdgeToEdge
-import androidx.activity.viewModels
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.app.AppCompatActivity
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.viewModels
 import androidx.lifecycle.lifecycleScope
 import com.dogecoding.android_components.cloud.preferences.CloudPreferences
 import com.dogecoding.android_components.cloud.storage.CloudStorageUsage
 import com.dogecoding.android_components.cloud.view.CloudStatusView
 import com.dogecoding.android_embedded.sample.R
-import com.dogecoding.android_embedded.sample.databinding.ActivityCloudDemoBinding
+import com.dogecoding.android_embedded.sample.applySystemBarInsets
+import com.dogecoding.android_embedded.sample.databinding.FragmentCloudDemoBinding
+import com.dogecoding.android_embedded.sample.navigateBack
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.launchIn
@@ -37,9 +39,11 @@ import java.util.Locale
  *    plus automatic on-app signing fingerprints (SHA-1 & Base64) and copyable config templates.
  * 3. Live Google Drive / OneDrive sign-in & quota inspection via [SampleCloudViewModel].
  */
-class CloudDemoActivity : AppCompatActivity() {
+class CloudDemoFragment : Fragment() {
 
-    private lateinit var binding: ActivityCloudDemoBinding
+    private var _binding: FragmentCloudDemoBinding? = null
+    private val binding get() = _binding!!
+
     private val viewModel: SampleCloudViewModel by viewModels()
 
     private lateinit var diagnostics: CloudConfigDiagnostics
@@ -47,28 +51,20 @@ class CloudDemoActivity : AppCompatActivity() {
     private var previewSimJob: Job? = null
     private var isSetupGuideExpanded: Boolean = true
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
-        super.onCreate(savedInstanceState)
-        binding = ActivityCloudDemoBinding.inflate(layoutInflater)
-        setContentView(binding.root)
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?,
+    ): View {
+        _binding = FragmentCloudDemoBinding.inflate(inflater, container, false)
+        return binding.root
+    }
 
-        val baseLeft = binding.rootLayout.paddingLeft
-        val baseTop = binding.rootLayout.paddingTop
-        val baseRight = binding.rootLayout.paddingRight
-        val baseBottom = binding.rootLayout.paddingBottom
-        ViewCompat.setOnApplyWindowInsetsListener(binding.rootLayout) { v, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            v.setPadding(
-                baseLeft + bars.left,
-                baseTop + bars.top,
-                baseRight + bars.right,
-                baseBottom + bars.bottom,
-            )
-            insets
-        }
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        binding.rootLayout.applySystemBarInsets()
 
-        diagnostics = CloudConfigInspector.inspect(this)
+        diagnostics = CloudConfigInspector.inspect(requireContext())
         isSetupGuideExpanded = !diagnostics.googleDrive.isReady || !diagnostics.oneDrive.isReady
 
         setupStatusPreview()
@@ -77,13 +73,14 @@ class CloudDemoActivity : AppCompatActivity() {
         observeViewModel()
     }
 
-    override fun onDestroy() {
-        super.onDestroy()
+    override fun onDestroyView() {
+        super.onDestroyView()
         previewSimJob?.cancel()
+        _binding = null
     }
 
     private fun setupStatusPreview() {
-        binding.backButton.setOnClickListener { finish() }
+        binding.backButton.setOnClickListener { navigateBack() }
 
         updatePreviewState(CloudStatusView.CloudStatus.DISABLED, 0)
 
@@ -121,28 +118,32 @@ class CloudDemoActivity : AppCompatActivity() {
 
         binding.btnSimulateBatch.setOnClickListener {
             previewSimJob?.cancel()
-            previewSimJob = lifecycleScope.launch {
+            previewSimJob = viewLifecycleOwner.lifecycleScope.launch {
                 var remaining = 5
                 updatePreviewState(CloudStatusView.CloudStatus.UPLOADING, remaining)
                 while (remaining > 0) {
                     delay(650L)
                     remaining--
                     previewCount = remaining
-                    binding.cloudStatusPreview.setSyncCount(remaining)
-                    binding.previewCountLabel.text = getString(R.string.cloud_pending_count, remaining)
+                    val currentBinding = _binding ?: return@launch
+                    currentBinding.cloudStatusPreview.setSyncCount(remaining)
+                    currentBinding.previewCountLabel.text = getString(R.string.cloud_pending_count, remaining)
                 }
                 delay(250L)
-                updatePreviewState(CloudStatusView.CloudStatus.ENABLED, 0)
+                if (_binding != null) {
+                    updatePreviewState(CloudStatusView.CloudStatus.ENABLED, 0)
+                }
             }
         }
     }
 
     private fun updatePreviewState(status: CloudStatusView.CloudStatus, count: Int) {
+        val currentBinding = _binding ?: return
         previewCount = count
-        binding.cloudStatusPreview.setStatus(status, animate = true)
-        binding.cloudStatusPreview.setSyncCount(count)
-        binding.previewCountLabel.text = getString(R.string.cloud_pending_count, count)
-        binding.previewStatusLabel.text = when {
+        currentBinding.cloudStatusPreview.setStatus(status, animate = true)
+        currentBinding.cloudStatusPreview.setSyncCount(count)
+        currentBinding.previewCountLabel.text = getString(R.string.cloud_pending_count, count)
+        currentBinding.previewStatusLabel.text = when {
             status == CloudStatusView.CloudStatus.DISABLED -> "DISABLED (pulsing forbidden)"
             status == CloudStatusView.CloudStatus.UPLOADING -> "UPLOADING ($count pending)"
             count > 0 -> "ENABLED • UNSYNCED ($count pending)"
@@ -237,27 +238,27 @@ class CloudDemoActivity : AppCompatActivity() {
             ConfigStatus.PLACEHOLDER -> R.color.sample_accent_warn
             ConfigStatus.MISSING, ConfigStatus.INVALID -> R.color.sample_accent_err
         }
-        view.setTextColor(getColor(colorRes))
+        view.setTextColor(ContextCompat.getColor(requireContext(), colorRes))
     }
 
     private fun setupLiveAccountControls() {
         binding.btnSignInGoogle.setOnClickListener {
             if (!diagnostics.googleDrive.isReady) {
                 showMissingConfigDialog(diagnostics.googleDrive) {
-                    viewModel.loginGoogle(this)
+                    viewModel.loginGoogle(requireActivity())
                 }
             } else {
-                viewModel.loginGoogle(this)
+                viewModel.loginGoogle(requireActivity())
             }
         }
 
         binding.btnSignInOneDrive.setOnClickListener {
             if (!diagnostics.oneDrive.isReady) {
                 showMissingConfigDialog(diagnostics.oneDrive) {
-                    viewModel.loginOneDrive(this)
+                    viewModel.loginOneDrive(requireActivity())
                 }
             } else {
-                viewModel.loginOneDrive(this)
+                viewModel.loginOneDrive(requireActivity())
             }
         }
 
@@ -266,12 +267,12 @@ class CloudDemoActivity : AppCompatActivity() {
         }
 
         binding.btnSignOut.setOnClickListener {
-            viewModel.logoutCloud(this)
+            viewModel.logoutCloud(requireActivity())
         }
     }
 
     private fun showMissingConfigDialog(report: ProviderConfigReport, onProceedAnyway: () -> Unit) {
-        AlertDialog.Builder(this)
+        AlertDialog.Builder(requireContext())
             .setTitle(getString(R.string.cloud_missing_config_dialog_title, report.providerName))
             .setMessage(
                 "${report.summary}\n\n${report.detail}\n\n" +
@@ -290,44 +291,53 @@ class CloudDemoActivity : AppCompatActivity() {
     }
 
     private fun observeViewModel() {
-        viewModel.cloudProvider.onEach { updateAccountSummary() }.launchIn(lifecycleScope)
-        viewModel.cloudUsername.onEach { updateAccountSummary() }.launchIn(lifecycleScope)
-        viewModel.cloudPath.onEach { updateAccountSummary() }.launchIn(lifecycleScope)
+        val scope = viewLifecycleOwner.lifecycleScope
+        viewModel.cloudProvider.onEach { updateAccountSummary() }.launchIn(scope)
+        viewModel.cloudUsername.onEach { updateAccountSummary() }.launchIn(scope)
+        viewModel.cloudPath.onEach { updateAccountSummary() }.launchIn(scope)
         viewModel.isLoggingIn.onEach { loggingIn ->
-            binding.btnSignInGoogle.isEnabled = !loggingIn
-            binding.btnSignInOneDrive.isEnabled = !loggingIn
-        }.launchIn(lifecycleScope)
+            val currentBinding = _binding ?: return@onEach
+            currentBinding.btnSignInGoogle.isEnabled = !loggingIn
+            currentBinding.btnSignInOneDrive.isEnabled = !loggingIn
+        }.launchIn(scope)
 
         viewModel.storageUsage.onEach { usage ->
             renderStorageUsage(usage)
-        }.launchIn(lifecycleScope)
+        }.launchIn(scope)
 
         viewModel.isLoadingStorage.onEach { loading ->
-            binding.btnRefreshStorage.isEnabled = !loading &&
+            _binding?.btnRefreshStorage?.isEnabled = !loading &&
                 viewModel.cloudProvider.value != CloudPreferences.PROVIDER_NONE
-        }.launchIn(lifecycleScope)
+        }.launchIn(scope)
 
         viewModel.errorEvents.onEach { msg ->
-            binding.cloudEventLogText.text = getString(R.string.cloud_event_error, msg)
-            binding.cloudEventLogText.setTextColor(getColor(R.color.sample_accent_err))
-        }.launchIn(lifecycleScope)
+            val currentBinding = _binding ?: return@onEach
+            currentBinding.cloudEventLogText.text = getString(R.string.cloud_event_error, msg)
+            currentBinding.cloudEventLogText.setTextColor(
+                ContextCompat.getColor(requireContext(), R.color.sample_accent_err),
+            )
+        }.launchIn(scope)
 
         viewModel.successEvents.onEach { msg ->
-            binding.cloudEventLogText.text = getString(R.string.cloud_event_ok, msg)
-            binding.cloudEventLogText.setTextColor(getColor(R.color.sample_accent_ok))
-        }.launchIn(lifecycleScope)
+            val currentBinding = _binding ?: return@onEach
+            currentBinding.cloudEventLogText.text = getString(R.string.cloud_event_ok, msg)
+            currentBinding.cloudEventLogText.setTextColor(
+                ContextCompat.getColor(requireContext(), R.color.sample_accent_ok),
+            )
+        }.launchIn(scope)
     }
 
     private fun updateAccountSummary() {
+        val currentBinding = _binding ?: return
         val provider = viewModel.cloudProvider.value
         val user = viewModel.cloudUsername.value
         val path = viewModel.cloudPath.value
         val signedIn = provider != CloudPreferences.PROVIDER_NONE
 
-        binding.btnSignOut.isEnabled = signedIn
-        binding.btnRefreshStorage.isEnabled = signedIn && !viewModel.isLoadingStorage.value
+        currentBinding.btnSignOut.isEnabled = signedIn
+        currentBinding.btnRefreshStorage.isEnabled = signedIn && !viewModel.isLoadingStorage.value
 
-        binding.liveAccountText.text = if (!signedIn) {
+        currentBinding.liveAccountText.text = if (!signedIn) {
             getString(R.string.cloud_not_signed_in)
         } else {
             String.format(
@@ -341,8 +351,9 @@ class CloudDemoActivity : AppCompatActivity() {
     }
 
     private fun renderStorageUsage(usage: CloudStorageUsage?) {
+        val currentBinding = _binding ?: return
         if (usage == null) {
-            binding.storageUsageText.text = getString(R.string.cloud_storage_empty)
+            currentBinding.storageUsageText.text = getString(R.string.cloud_storage_empty)
             return
         }
         val sb = StringBuilder()
@@ -377,12 +388,13 @@ class CloudDemoActivity : AppCompatActivity() {
                 ),
             )
         }
-        binding.storageUsageText.text = sb.toString()
+        currentBinding.storageUsageText.text = sb.toString()
     }
 
     private fun copyToClipboard(label: String, text: String) {
-        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val context = requireContext()
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
-        Toast.makeText(this, getString(R.string.cloud_copied_toast, label), Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, getString(R.string.cloud_copied_toast, label), Toast.LENGTH_SHORT).show()
     }
 }

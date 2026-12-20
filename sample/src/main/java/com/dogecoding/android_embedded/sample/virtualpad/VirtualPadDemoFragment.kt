@@ -3,15 +3,18 @@ package com.dogecoding.android_embedded.sample.virtualpad
 import android.annotation.SuppressLint
 import android.os.Bundle
 import android.view.KeyEvent
+import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
-import androidx.activity.enableEdgeToEdge
-import androidx.activity.viewModels
-import androidx.appcompat.app.AppCompatActivity
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
+import android.view.ViewGroup
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.viewModels
+import com.dogecoding.android_embedded.sample.InputEventInterceptor
 import com.dogecoding.android_embedded.sample.R
-import com.dogecoding.android_embedded.sample.databinding.ActivityVirtualPadDemoBinding
+import com.dogecoding.android_embedded.sample.applySystemBarInsets
+import com.dogecoding.android_embedded.sample.databinding.FragmentVirtualPadDemoBinding
+import com.dogecoding.android_embedded.sample.navigateBack
 import com.dogecoding.android_embedded.virtual_pad.VirtualPad
 import com.dogecoding.android_embedded.virtual_pad.WriteVirtualPad
 import com.dogecoding.android_embedded.virtual_pad.android_pad.GamepadManager
@@ -27,9 +30,11 @@ import java.util.Locale
  * Works both with a real HID gamepad attached AND standalone via on-screen touch & slider
  * simulation controls.
  */
-class VirtualPadDemoActivity : AppCompatActivity() {
+class VirtualPadDemoFragment : Fragment(), InputEventInterceptor {
 
-    private lateinit var binding: ActivityVirtualPadDemoBinding
+    private var _binding: FragmentVirtualPadDemoBinding? = null
+    private val binding get() = _binding!!
+
     private val viewModel: VirtualPadViewModel by viewModels()
     private lateinit var gamepadManager: GamepadManager
 
@@ -37,28 +42,20 @@ class VirtualPadDemoActivity : AppCompatActivity() {
     private val simulatedPad = WriteVirtualPad().apply { setConnected(true) }
     private var usePhysicalInput: Boolean = false
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
-        super.onCreate(savedInstanceState)
-        binding = ActivityVirtualPadDemoBinding.inflate(layoutInflater)
-        setContentView(binding.root)
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?,
+    ): View {
+        _binding = FragmentVirtualPadDemoBinding.inflate(inflater, container, false)
+        return binding.root
+    }
 
-        val baseLeft = binding.rootLayout.paddingLeft
-        val baseTop = binding.rootLayout.paddingTop
-        val baseRight = binding.rootLayout.paddingRight
-        val baseBottom = binding.rootLayout.paddingBottom
-        ViewCompat.setOnApplyWindowInsetsListener(binding.rootLayout) { v, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            v.setPadding(
-                baseLeft + bars.left,
-                baseTop + bars.top,
-                baseRight + bars.right,
-                baseBottom + bars.bottom,
-            )
-            insets
-        }
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        binding.rootLayout.applySystemBarInsets()
 
-        gamepadManager = GamepadManager(this, viewModel)
+        gamepadManager = GamepadManager(requireContext(), viewModel)
 
         setupControls()
         observeGamepad()
@@ -75,44 +72,57 @@ class VirtualPadDemoActivity : AppCompatActivity() {
         gamepadManager.unregister()
     }
 
-    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
-        if (gamepadManager.handleGenericMotionEvent(ev)) {
+    override fun onDestroyView() {
+        super.onDestroyView()
+        _binding = null
+    }
+
+    override fun onDispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        val currentBinding = _binding ?: return false
+        if (gamepadManager.handleGenericMotionEvent(event)) {
             if (!usePhysicalInput) {
                 usePhysicalInput = true
-                binding.inputSourceToggle.check(R.id.sourcePhysicalButton)
+                currentBinding.inputSourceToggle.check(R.id.sourcePhysicalButton)
             }
             refreshVisualization()
             return true
         }
-        return super.dispatchGenericMotionEvent(ev)
+        return false
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    override fun onDispatchKeyEvent(event: KeyEvent): Boolean {
+        val currentBinding = _binding ?: return false
         if (gamepadManager.handleKeyEvent(event)) {
             if (!usePhysicalInput) {
                 usePhysicalInput = true
-                binding.inputSourceToggle.check(R.id.sourcePhysicalButton)
+                currentBinding.inputSourceToggle.check(R.id.sourcePhysicalButton)
             }
             refreshVisualization()
             return true
         }
-        return super.dispatchKeyEvent(event)
+        return false
     }
 
     private fun observeGamepad() {
-        viewModel.gamepadInfo.observe(this) { info ->
+        viewModel.gamepadInfo.observe(viewLifecycleOwner) { info ->
+            val currentBinding = _binding ?: return@observe
+            val context = requireContext()
             if (info != null) {
-                binding.controllerBannerText.text = String.format(
+                currentBinding.controllerBannerText.text = String.format(
                     Locale.US,
                     "Connected: %s (VID 0x%04X : PID 0x%04X)",
                     info.name,
                     info.vendorId,
                     info.productId,
                 )
-                binding.controllerBannerText.setTextColor(getColor(R.color.sample_accent_ok))
+                currentBinding.controllerBannerText.setTextColor(
+                    ContextCompat.getColor(context, R.color.sample_accent_ok),
+                )
             } else {
-                binding.controllerBannerText.text = getString(R.string.vpad_no_physical_controller)
-                binding.controllerBannerText.setTextColor(getColor(R.color.sample_on_surface_muted))
+                currentBinding.controllerBannerText.text = getString(R.string.vpad_no_physical_controller)
+                currentBinding.controllerBannerText.setTextColor(
+                    ContextCompat.getColor(context, R.color.sample_on_surface_muted),
+                )
             }
             refreshVisualization()
         }
@@ -120,7 +130,7 @@ class VirtualPadDemoActivity : AppCompatActivity() {
 
     @SuppressLint("ClickableViewAccessibility")
     private fun setupControls() {
-        binding.backButton.setOnClickListener { finish() }
+        binding.backButton.setOnClickListener { navigateBack() }
 
         binding.inputSourceToggle.check(R.id.sourceSimButton)
         binding.inputSourceToggle.addOnButtonCheckedListener { _, checkedId, isChecked ->
@@ -207,6 +217,7 @@ class VirtualPadDemoActivity : AppCompatActivity() {
     }
 
     private fun refreshVisualization() {
+        val currentBinding = _binding ?: return
         val activePad: VirtualPad = if (usePhysicalInput) {
             viewModel.getVirtualPadNow(physicalPad)
             physicalPad
@@ -214,7 +225,7 @@ class VirtualPadDemoActivity : AppCompatActivity() {
             simulatedPad
         }
 
-        binding.virtualPadView.setVirtualPad(activePad)
+        currentBinding.virtualPadView.setVirtualPad(activePad)
 
         val mainBits = buildMainMask(activePad)
         val menuBits = buildMenuMask(activePad)
@@ -233,7 +244,7 @@ class VirtualPadDemoActivity : AppCompatActivity() {
             if (activePad.getShare()) add("SHR")
         }.ifEmpty { listOf("—") }.joinToString(" ")
 
-        binding.inspectorReadoutText.text = String.format(
+        currentBinding.inspectorReadoutText.text = String.format(
             Locale.US,
             "Source: %s  |  Connected: %s\n" +
                 "Main: 0x%02X (%s)  Menu: 0x%02X (%s)\n" +

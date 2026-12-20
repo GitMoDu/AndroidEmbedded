@@ -1,4 +1,4 @@
-package com.dogecoding.android_embedded.sample.optical
+package com.dogecoding.android_embedded.sample.smokesignals.optical
 
 import android.content.Context
 import android.hardware.camera2.CameraAccessException
@@ -46,7 +46,7 @@ data class FlashTransmitterState(
 
 /**
  * Drives the phone's rear camera flash (Camera2 Torch API) with drift-free monotonic timing
- * to transmit 1-lane (`0x00`) `Inertia::Components::OpticalOutput` v1 bursts.
+ * to transmit 1-lane (`0x00`) `Inertia::Components::SmokeSignals::Optical` v1 bursts.
  *
  * Uses `CameraManager.setTorchMode` / `turnOnTorchWithStrengthLevel` (API 33+) without opening
  * a `CameraDevice`, only issuing HAL calls on actual `LOW <-> HIGH` transitions to prevent

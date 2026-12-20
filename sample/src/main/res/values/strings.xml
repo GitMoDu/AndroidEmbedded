@@ -3,12 +3,12 @@
     <string name="app_name">AndroidEmbedded Sample</string>
     <string name="catalog_subtitle">Standalone component demos &amp; firmware validation benches</string>
 
-    <!-- OpticalOutput Scanner -->
-    <string name="demo_optical_title">OpticalOutput Scanner</string>
-    <string name="demo_optical_summary">CameraX + OpticalOutput v1 (mono &amp; RGB color-laned 1–64×) generic Layer 1 packet and OdometryBase inspector. Pairs with Inertia OpticalOutputLed &amp; IntegerRay OpticalOutputStrip.</string>
-    <string name="demo_optical_badge">Camera • Firmware Bench</string>
+    <!-- SmokeSignals Optical Scanner -->
+    <string name="demo_optical_title">SmokeSignals Optical Scanner</string>
+    <string name="demo_optical_summary">CameraX + SmokeSignals Optical v1 (mono &amp; RGB color-laned 1–64×) generic Layer 1 packet and CompactFieldStream inspector. Pairs with Inertia SmokeSignals Optical transmitters.</string>
+    <string name="demo_optical_badge">Camera • SmokeSignals</string>
 
-    <string name="scanner_permission_required">Camera permission is required to scan OpticalOutput LEDs.</string>
+    <string name="scanner_permission_required">Camera permission is required to scan SmokeSignals Optical LEDs.</string>
     <string name="scanner_grant_permission">Grant Camera Permission</string>
     <string name="scanner_back">Back</string>
     <string name="scanner_debug_on">Debug On</string>
@@ -18,18 +18,17 @@
     <string name="scanner_exposure_default">Exposure: Auto</string>
     <string name="scanner_exposure_darker">− Darker</string>
     <string name="scanner_exposure_brighter">Brighter +</string>
-    <string name="scanner_waiting_packet">Waiting for OpticalOutput v1 burst…</string>
+    <string name="scanner_waiting_packet">Waiting for SmokeSignals Optical v1 burst…</string>
     <string name="scanner_progress_seeking">Seeking optical signal…</string>
     <string name="scanner_progress_locked_seek">Light locked • waiting for discovery preamble…</string>
     <string name="scanner_progress_training">Signal detected • locking 4B/5B sync…</string>
     <string name="scanner_progress_descriptor">Reading Discovery v1 profile…</string>
 
-    <!-- OpticalOutput Flash Transmitter -->
-    <string name="demo_optical_tx_title">OpticalOutput Flash Transmitter</string>
-    <string name="demo_optical_tx_summary">Phone rear flash (Camera2 torch) 1-Lane (0x00) OpticalOutput v1 frame encoder &amp; burst transmitter. Point a second phone running OpticalOutput Scanner at the flash.</string>
-    <string name="demo_optical_tx_badge">Flash • Transmitter</string>
+    <!-- SmokeSignals Optical Transmitter (Flash + Screen Strip Mono/RGB) -->
+    <string name="demo_optical_tx_title">SmokeSignals Optical Transmitter</string>
+    <string name="demo_optical_tx_summary">Unified SmokeSignals Optical v1 transmitter supporting 1-lane rear flash (0x00) and 1–64× monochrome or RGB (up to 3,072 bps) screen strips with UTF-8, CFS, and raw hex payloads.</string>
+    <string name="demo_optical_tx_badge">Tx • Flash • RGB Strip</string>
 
-    <string name="tx_profile_badge">1-Lane 0x00 • 16 bps</string>
     <string name="tx_status_idle">IDLE • Ready</string>
     <string name="tx_strength_default">Flash 1/1</string>
     <string name="tx_start">Transmit Burst</string>
@@ -37,36 +36,27 @@
     <string name="tx_fullscreen_pattern">Fullscreen Pattern</string>
     <string name="tx_fullscreen_exit_hint">Fullscreen pattern mode — tap anywhere or press Back to exit</string>
     <string name="tx_loop">Loop</string>
+    <string name="tx_max_brightness">Max Bright</string>
     <string name="tx_use_rear_flash">Rear Flash (Torch)</string>
-    <string name="tx_lamp_hint">Circle mirrors live output</string>
-    <string name="tx_packet_composer">OpticalOutput v1 Payload</string>
-    <string name="tx_preset_ping">Quick Ping</string>
-    <string name="tx_preset_odometry">OdometryBase</string>
-    <string name="tx_preset_hex">Hex Test</string>
+    <string name="tx_flash_disabled_rgb">Rear Flash disabled in RGB mode — screen strip output only</string>
+    <string name="tx_flash_disabled_multilane">Rear Flash requires 1-lane Monochrome (0x00) — screen strip output only</string>
+    <string name="tx_color_mode">Link Mode</string>
+    <string name="tx_mode_mono">Monochrome (0x00–0x06)</string>
+    <string name="tx_mode_rgb">RGB 3-Ch (0x08–0x0E)</string>
+    <string name="tx_regions_label">Parallel Strip Regions</string>
+    <string name="tx_packet_composer">SmokeSignals Optical v1 Payload</string>
+    <string name="tx_preset_ping">Ping</string>
+    <string name="tx_preset_cfs">CFS</string>
+    <string name="tx_preset_banner">Banner</string>
+    <string name="tx_preset_hex">Hex</string>
     <string name="tx_payload_mode_label">Layer 1 Payload Format</string>
-    <string name="tx_mode_odometry">Odometry</string>
     <string name="tx_mode_text">UTF-8</string>
     <string name="tx_mode_hex">Hex</string>
-    <string name="tx_field_boot_count">Boot Counter</string>
-    <string name="tx_field_uptime_sec">Uptime (seconds)</string>
     <string name="tx_field_payload_text">Payload UTF-8 Text</string>
     <string name="tx_field_payload_hex">Payload Hex Bytes (e.g. DE AD BE EF)</string>
     <string name="tx_invalid_packet">Invalid payload configuration</string>
-
-    <!-- OpticalOutput Screen Strip Transmitter -->
-    <string name="demo_optical_screen_tx_title">OpticalOutput Screen Strip Tx</string>
-    <string name="demo_optical_screen_tx_summary">Multi-lane monochrome (1–64×) &amp; RGB color-laned (1–64×, up to 3,072 bps) OpticalOutput v1 screen-strip emitter. Scan this screen from a second phone.</string>
-    <string name="demo_optical_screen_tx_badge">Display • Multi-Lane RGB</string>
-
-    <string name="screen_tx_max_brightness">Max Bright</string>
-    <string name="screen_tx_color_mode">Link Mode</string>
-    <string name="screen_tx_mono">Monochrome (0x00–0x06)</string>
-    <string name="screen_tx_rgb">RGB 3-Ch (0x08–0x0E)</string>
-    <string name="screen_tx_regions_label">Parallel Strip Regions</string>
-    <string name="screen_tx_preset_banner">Long Banner</string>
-    <string name="screen_tx_payload_hint">Payload (type ODOMETRY for OdometryBase, or UTF-8 text)</string>
-    <string name="screen_tx_status_pause">PAUSE • Next burst #%1$d…</string>
-    <string name="screen_tx_status_done">DONE • %1$d burst(s) sent</string>
+    <string name="tx_status_pause">PAUSE • Next burst #%1$d…</string>
+    <string name="tx_status_done">DONE • %1$d burst(s) sent</string>
 
     <!-- 3D Orientation Visualizer + Replay Recorder -->
     <string name="demo_orientation_title">3D Orientation &amp; Replay Recorder</string>

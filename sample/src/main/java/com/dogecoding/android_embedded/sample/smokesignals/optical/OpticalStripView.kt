@@ -1,4 +1,4 @@
-package com.dogecoding.android_embedded.sample.optical
+package com.dogecoding.android_embedded.sample.smokesignals.optical
 
 import android.content.Context
 import android.graphics.Canvas
@@ -9,10 +9,10 @@ import android.util.AttributeSet
 import android.view.View
 
 /**
- * High-contrast black-surround LED strip renderer for OpticalOutput v1 transmission.
+ * High-contrast black-surround LED strip renderer for SmokeSignals Optical v1 transmission.
  *
  * Renders `regionCount` evenly spaced horizontal tiles (1..64) using pure 3-bit RGB colors
- * (`maskToColorInt`) so a second phone running `OpticalOutputScanner` locks cleanly onto
+ * (`maskToColorInt`) so a second phone running [SampleOpticalScannerFragment] locks cleanly onto
  * the strip axis and color primaries.
  */
 class OpticalStripView @JvmOverloads constructor(

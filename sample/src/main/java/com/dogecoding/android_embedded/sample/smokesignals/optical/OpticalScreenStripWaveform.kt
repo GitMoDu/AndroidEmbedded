@@ -1,8 +1,8 @@
-package com.dogecoding.android_embedded.sample.optical
+package com.dogecoding.android_embedded.sample.smokesignals.optical
 
-import com.dogecoding.android_embedded.inertia.components.optical_output.protocol.DiscoveryProtocol
-import com.dogecoding.android_embedded.inertia.components.optical_output.protocol.FourBFiveB
-import com.dogecoding.android_embedded.inertia.components.optical_output.protocol.OpticalProfile
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.protocol.DiscoveryProtocol
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.protocol.FourBFiveB
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.protocol.OpticalProfile
 
 /**
  * Single timed optical strip frame inside an encoded multi-lane monochrome or RGB burst.
@@ -113,7 +113,7 @@ data class OpticalScreenStripWaveform(
 }
 
 /**
- * Pure-Kotlin encoder converting OpticalOutput v1 wire frame bytes into a timed multi-region
+ * Pure-Kotlin encoder converting SmokeSignals Optical v1 wire frame bytes into a timed multi-region
  * Discovery v1 screen-strip waveform for any [OpticalProfile] (`0x00..0x0E`).
  */
 object OpticalScreenStripEncoder {

@@ -2,18 +2,20 @@ package com.dogecoding.android_embedded.sample.serial
 
 import android.annotation.SuppressLint
 import android.os.Bundle
+import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Toast
-import androidx.activity.enableEdgeToEdge
-import androidx.activity.viewModels
-import androidx.appcompat.app.AppCompatActivity
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.viewModels
 import com.dogecoding.android_embedded.inertia.drivers.hardware_interface.serial.SerialInterface
 import com.dogecoding.android_embedded.inertia.drivers.hardware_interface.serial.SerialListener
 import com.dogecoding.android_embedded.sample.R
-import com.dogecoding.android_embedded.sample.databinding.ActivitySerialConsoleBinding
-import com.dogecoding.android_embedded.sample.optical.OpticalBurstEncoder
+import com.dogecoding.android_embedded.sample.applySystemBarInsets
+import com.dogecoding.android_embedded.sample.databinding.FragmentSerialConsoleBinding
+import com.dogecoding.android_embedded.sample.navigateBack
+import com.dogecoding.android_embedded.sample.smokesignals.optical.OpticalBurstEncoder
 import com.dogecoding.android_embedded.serial.interfaces.ble_serial.BleConnectDialog
 import com.dogecoding.android_embedded.serial.interfaces.ble_serial.BleSerialViewModel
 import com.dogecoding.android_embedded.serial.interfaces.usb_serial.SerialDevice
@@ -35,11 +37,13 @@ import java.util.Locale
  * an interactive [UartMessenger] framed packet bench.
  */
 @OptIn(ExperimentalUnsignedTypes::class)
-class SerialConsoleActivity : AppCompatActivity() {
+class SerialConsoleFragment : Fragment() {
 
     private enum class TransportMode { LOOPBACK, USB, BLE }
 
-    private lateinit var binding: ActivitySerialConsoleBinding
+    private var _binding: FragmentSerialConsoleBinding? = null
+    private val binding get() = _binding!!
+
     private val serialDebugViewModel: SerialDebugViewModel by viewModels()
     private val usbViewModel: UsbSerialViewModel by viewModels()
     private val bleViewModel: BleSerialViewModel by viewModels()
@@ -56,7 +60,8 @@ class SerialConsoleActivity : AppCompatActivity() {
 
     private val multiplexingListener = object : SerialListener {
         override fun onConnected() {
-            runOnUiThread {
+            activity?.runOnUiThread {
+                if (_binding == null) return@runOnUiThread
                 serialDebugViewModel.onConnected()
                 uartMessenger?.onConnected()
                 updateConnectionBadge(connected = true)
@@ -64,7 +69,8 @@ class SerialConsoleActivity : AppCompatActivity() {
         }
 
         override fun onDisconnected() {
-            runOnUiThread {
+            activity?.runOnUiThread {
+                if (_binding == null) return@runOnUiThread
                 serialDebugViewModel.onDisconnected()
                 uartMessenger?.onDisconnected()
                 updateConnectionBadge(connected = false)
@@ -77,7 +83,8 @@ class SerialConsoleActivity : AppCompatActivity() {
         }
 
         override fun onRunError(e: Exception) {
-            runOnUiThread {
+            activity?.runOnUiThread {
+                if (_binding == null) return@runOnUiThread
                 serialDebugViewModel.onRunError(e)
                 uartMessenger?.onRunError(e)
             }
@@ -92,8 +99,10 @@ class SerialConsoleActivity : AppCompatActivity() {
                 val c = b.toInt() and 0xFF
                 if (c in 32..126) c.toChar() else '.'
             }.joinToString("")
-            runOnUiThread {
-                binding.cobsRxText.text = String.format(
+            activity?.runOnUiThread {
+                val currentBinding = _binding ?: return@runOnUiThread
+                val ctx = context ?: return@runOnUiThread
+                currentBinding.cobsRxText.text = String.format(
                     Locale.US,
                     "RX Framed OK • Header 0x%02X • %d B\nHex: %s\nASCII: %s",
                     header.toInt() and 0xFF,
@@ -101,35 +110,32 @@ class SerialConsoleActivity : AppCompatActivity() {
                     hex.ifEmpty { "(empty)" },
                     ascii.ifEmpty { "(empty)" },
                 )
-                binding.cobsRxText.setTextColor(getColor(R.color.sample_accent_ok))
+                currentBinding.cobsRxText.setTextColor(
+                    ContextCompat.getColor(ctx, R.color.sample_accent_ok),
+                )
             }
         }
 
         override fun onUartStateChange(uartConnected: Boolean) {
-            runOnUiThread { updateConnectionBadge(uartConnected) }
+            activity?.runOnUiThread {
+                if (_binding == null) return@runOnUiThread
+                updateConnectionBadge(uartConnected)
+            }
         }
     }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
-        super.onCreate(savedInstanceState)
-        binding = ActivitySerialConsoleBinding.inflate(layoutInflater)
-        setContentView(binding.root)
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?,
+    ): View {
+        _binding = FragmentSerialConsoleBinding.inflate(inflater, container, false)
+        return binding.root
+    }
 
-        val baseLeft = binding.rootLayout.paddingLeft
-        val baseTop = binding.rootLayout.paddingTop
-        val baseRight = binding.rootLayout.paddingRight
-        val baseBottom = binding.rootLayout.paddingBottom
-        ViewCompat.setOnApplyWindowInsetsListener(binding.rootLayout) { v, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            v.setPadding(
-                baseLeft + bars.left,
-                baseTop + bars.top,
-                baseRight + bars.right,
-                baseBottom + bars.bottom,
-            )
-            insets
-        }
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        binding.rootLayout.applySystemBarInsets(includeIme = true)
 
         binding.serialDebugView.bindViewModel(serialDebugViewModel)
 
@@ -139,13 +145,14 @@ class SerialConsoleActivity : AppCompatActivity() {
         attachLoopback()
     }
 
-    override fun onDestroy() {
-        super.onDestroy()
+    override fun onDestroyView() {
+        super.onDestroyView()
         detachActiveSerial()
+        _binding = null
     }
 
     private fun setupTransportControls() {
-        binding.backButton.setOnClickListener { finish() }
+        binding.backButton.setOnClickListener { navigateBack() }
 
         binding.transportToggle.check(R.id.transportLoopbackButton)
         binding.transportToggle.addOnButtonCheckedListener { _, checkedId, isChecked ->
@@ -199,7 +206,7 @@ class SerialConsoleActivity : AppCompatActivity() {
                     attachSerial(bleSerial)
                 },
             )
-            dialog.show(supportFragmentManager, "BleConnectDialog")
+            dialog.show(childFragmentManager, "BleConnectDialog")
         }
         binding.bleDisconnectButton.setOnClickListener {
             bleViewModel.disconnect()
@@ -216,21 +223,21 @@ class SerialConsoleActivity : AppCompatActivity() {
         binding.sendCobsButton.setOnClickListener {
             val messenger = uartMessenger
             if (messenger == null || !messenger.isConnected()) {
-                Toast.makeText(this, R.string.serial_not_connected, Toast.LENGTH_SHORT).show()
+                Toast.makeText(requireContext(), R.string.serial_not_connected, Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
 
             val headerStr = binding.cobsHeaderInput.text?.toString()?.trim().orEmpty()
             val headerVal = headerStr.removePrefix("0x").removePrefix("0X").toIntOrNull(16)
             if (headerVal == null || headerVal !in 0..255) {
-                Toast.makeText(this, R.string.serial_invalid_header, Toast.LENGTH_SHORT).show()
+                Toast.makeText(requireContext(), R.string.serial_invalid_header, Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
 
             val rawInput = binding.cobsPayloadInput.text?.toString().orEmpty()
             val payloadBytes = if (binding.cobsHexSwitch.isChecked) {
                 OpticalBurstEncoder.parseHexBytes(rawInput) ?: run {
-                    Toast.makeText(this, R.string.serial_invalid_hex, Toast.LENGTH_SHORT).show()
+                    Toast.makeText(requireContext(), R.string.serial_invalid_hex, Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
                 }
             } else {
@@ -253,14 +260,14 @@ class SerialConsoleActivity : AppCompatActivity() {
                     )
                 }
             } else {
-                Toast.makeText(this, R.string.serial_send_failed, Toast.LENGTH_SHORT).show()
+                Toast.makeText(requireContext(), R.string.serial_send_failed, Toast.LENGTH_SHORT).show()
             }
         }
 
         binding.sendRawButton.setOnClickListener {
             val serial = activeSerial
             if (serial == null || !serial.isConnected()) {
-                Toast.makeText(this, R.string.serial_not_connected, Toast.LENGTH_SHORT).show()
+                Toast.makeText(requireContext(), R.string.serial_not_connected, Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
             val text = binding.rawSendInput.text?.toString().orEmpty()
@@ -273,9 +280,10 @@ class SerialConsoleActivity : AppCompatActivity() {
 
     @SuppressLint("MissingPermission")
     private fun observeUsbAndBle() {
-        usbViewModel.discoveredDevices.observe(this) { devices ->
+        usbViewModel.discoveredDevices.observe(viewLifecycleOwner) { devices ->
+            val currentBinding = _binding ?: return@observe
             latestUsbDevice = devices.firstOrNull()
-            binding.usbDeviceStatusText.text = if (devices.isEmpty()) {
+            currentBinding.usbDeviceStatusText.text = if (devices.isEmpty()) {
                 getString(R.string.serial_usb_none)
             } else {
                 devices.joinToString("\n") { d ->
@@ -289,24 +297,27 @@ class SerialConsoleActivity : AppCompatActivity() {
                     )
                 }
             }
-            binding.usbConnectButton.isEnabled = devices.isNotEmpty() || usbDirectSerial?.isConnected() == true
+            currentBinding.usbConnectButton.isEnabled =
+                devices.isNotEmpty() || usbDirectSerial?.isConnected() == true
         }
 
-        bleViewModel.connectedDevice.observe(this) { device ->
+        bleViewModel.connectedDevice.observe(viewLifecycleOwner) { device ->
             val rssi = bleViewModel.rssi.value
             updateBleStatusText(device?.name, device?.address, rssi)
         }
-        bleViewModel.rssi.observe(this) { rssi ->
+        bleViewModel.rssi.observe(viewLifecycleOwner) { rssi ->
             val device = bleViewModel.connectedDevice.value
             updateBleStatusText(device?.name, device?.address, rssi)
         }
-        bleViewModel.connectionState.observe(this) { state ->
-            binding.bleDisconnectButton.isEnabled = state != BleSerialViewModel.ConnectionState.DISCONNECTED
+        bleViewModel.connectionState.observe(viewLifecycleOwner) { state ->
+            _binding?.bleDisconnectButton?.isEnabled =
+                state != BleSerialViewModel.ConnectionState.DISCONNECTED
         }
     }
 
     private fun updateBleStatusText(name: String?, address: String?, rssi: Int?) {
-        binding.bleDeviceStatusText.text = if (address == null) {
+        val currentBinding = _binding ?: return
+        currentBinding.bleDeviceStatusText.text = if (address == null) {
             getString(R.string.serial_ble_none)
         } else {
             val rssiStr = if (rssi != null) " • $rssi dBm" else ""
@@ -333,7 +344,7 @@ class SerialConsoleActivity : AppCompatActivity() {
 
     private fun connectUsbSerial() {
         if (latestUsbDevice == null) {
-            Toast.makeText(this, R.string.serial_usb_none, Toast.LENGTH_SHORT).show()
+            Toast.makeText(requireContext(), R.string.serial_usb_none, Toast.LENGTH_SHORT).show()
             return
         }
         detachActiveSerial()
@@ -348,7 +359,7 @@ class SerialConsoleActivity : AppCompatActivity() {
         val messenger = UartMessenger(serialInterface = serial, key = uartKey)
         messenger.receiveListener = messengerListener
         uartMessenger = messenger
-        serial.connect(this, multiplexingListener)
+        serial.connect(requireContext(), multiplexingListener)
         updateConnectionBadge(serial.isConnected())
     }
 
@@ -364,6 +375,8 @@ class SerialConsoleActivity : AppCompatActivity() {
     }
 
     private fun updateConnectionBadge(connected: Boolean) {
+        val currentBinding = _binding ?: return
+        val ctx = context ?: return
         val label = when {
             connected -> when (currentMode) {
                 TransportMode.LOOPBACK -> "LOOPBACK ON"
@@ -372,11 +385,14 @@ class SerialConsoleActivity : AppCompatActivity() {
             }
             else -> "DISCONNECTED"
         }
-        binding.connectionBadge.text = label
-        binding.connectionBadge.setTextColor(
-            getColor(if (connected) R.color.sample_accent_ok else R.color.sample_accent_warn),
+        currentBinding.connectionBadge.text = label
+        currentBinding.connectionBadge.setTextColor(
+            ContextCompat.getColor(
+                ctx,
+                if (connected) R.color.sample_accent_ok else R.color.sample_accent_warn,
+            ),
         )
-        binding.usbConnectButton.text = getString(
+        currentBinding.usbConnectButton.text = getString(
             if (usbDirectSerial?.isConnected() == true) R.string.serial_disconnect else R.string.serial_connect_usb,
         )
     }

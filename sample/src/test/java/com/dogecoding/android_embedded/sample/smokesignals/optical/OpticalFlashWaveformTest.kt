@@ -1,14 +1,15 @@
-package com.dogecoding.android_embedded.sample.optical
+package com.dogecoding.android_embedded.sample.smokesignals.optical
 
-import com.dogecoding.android_embedded.inertia.components.date_time.TextDate
-import com.dogecoding.android_embedded.inertia.components.odometry.OdometryRecordParser
-import com.dogecoding.android_embedded.inertia.components.optical_output.protocol.DiscoveryProtocol
-import com.dogecoding.android_embedded.inertia.components.optical_output.protocol.FourBFiveB
-import com.dogecoding.android_embedded.inertia.components.optical_output.protocol.FourBFiveBDecoder
-import com.dogecoding.android_embedded.inertia.components.optical_output.protocol.FramerEvent
-import com.dogecoding.android_embedded.inertia.components.optical_output.protocol.FourBFiveBDecodeEvent
-import com.dogecoding.android_embedded.inertia.components.optical_output.protocol.OpticalPacketFramer
-import com.dogecoding.android_embedded.inertia.components.optical_output.protocol.OpticalProfile
+import com.dogecoding.android_embedded.inertia.components.compact_field_stream.CfsConcept
+import com.dogecoding.android_embedded.inertia.components.compact_field_stream.CfsNumeric
+import com.dogecoding.android_embedded.inertia.components.compact_field_stream.CompactFieldStreamDocument
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.protocol.DiscoveryProtocol
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.protocol.FourBFiveB
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.protocol.FourBFiveBDecodeEvent
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.protocol.FourBFiveBDecoder
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.protocol.FramerEvent
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.protocol.OpticalPacketFramer
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.protocol.OpticalProfile
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 import kotlin.random.Random
@@ -16,7 +17,7 @@ import kotlin.random.Random
 /**
  * Verifies that waveforms produced by [OpticalBurstEncoder] for the phone flash transmitter
  * decode end-to-end through the library's real [FourBFiveBDecoder], [OpticalPacketFramer],
- * and [OdometryRecordParser].
+ * and [CompactFieldStreamDocument].
  */
 class OpticalFlashWaveformTest {
 
@@ -39,28 +40,29 @@ class OpticalFlashWaveformTest {
     }
 
     @Test
-    fun odometryBaseBurst_roundTripsAndValidatesFletcher32VersionedRecord() {
-        val expectedDate = TextDate(year = 2026, month = 12, day = 6)
-        val recordBytes = OpticalBurstEncoder.buildOdometryRecordBytes(
-            startDate = expectedDate,
+    fun cfsDocumentBurst_roundTripsAndParsesCompactFieldStream() {
+        val cfsBytes = OpticalBurstEncoder.buildSampleCfsDocumentBytes(
             bootCounter = 42UL,
             upTimeSeconds = 3600UL,
+            temperatureCentiKelvin = 29815UL,
         )
-        val wireBytes = OpticalBurstEncoder.buildValidatedFrame(recordBytes)
+        val wireBytes = OpticalBurstEncoder.buildValidatedFrame(cfsBytes)
         val waveform = OpticalBurstEncoder.encodeMonochromeBurst(wireBytes)
 
         val decoded = decodeThroughRealReceiver(waveform)
         assertThat(decoded.profile).isEqualTo(OpticalProfile.LANES_1)
         assertThat(decoded.linkCrcValid).isTrue()
 
-        val odo = OdometryRecordParser.parse(decoded.payloadBytes)
-        assertThat(odo).isInstanceOf(OdometryRecordParser.ParseResult.Valid::class.java)
-        val validOdo = odo as OdometryRecordParser.ParseResult.Valid
-        assertThat(validOdo.header.version).isEqualTo(1)
-        assertThat(validOdo.base.startDate).isEqualTo(expectedDate)
-        assertThat(validOdo.base.bootCounter).isEqualTo(42UL)
-        assertThat(validOdo.base.upTimeSeconds).isEqualTo(3600UL)
-        assertThat(validOdo.installationPayload).isEmpty()
+        val parsed = CompactFieldStreamDocument.parse(decoded.payloadBytes)
+        assertThat(parsed).isInstanceOf(CompactFieldStreamDocument.ParseResult.Valid::class.java)
+        val doc = (parsed as CompactFieldStreamDocument.ParseResult.Valid).document
+        assertThat(doc.version).isEqualTo(1UL)
+        val odometer = doc.findFirstStructure(CfsConcept.ODOMETER)!!
+        assertThat(odometer.findFirstNumeric(CfsNumeric.COUNTER)?.asUnsigned()).isEqualTo(42UL)
+        assertThat(odometer.findFirstNumeric(CfsNumeric.UPTIME)?.asUnsigned()).isEqualTo(3600UL)
+        val temp = doc.children[1] as CompactFieldStreamDocument.CfsNode.Numeric
+        assertThat(temp.vocabulary).isEqualTo(CfsNumeric.TEMPERATURE_CENTI_KELVIN)
+        assertThat(temp.asUnsigned()).isEqualTo(29815UL)
     }
 
     @Test

@@ -1,18 +1,16 @@
-package com.dogecoding.android_embedded.sample.optical
+package com.dogecoding.android_embedded.sample.smokesignals.optical
 
-import com.dogecoding.android_embedded.inertia.components.date_time.TextDate
-import com.dogecoding.android_embedded.inertia.components.odometry.OdometryBase
-import com.dogecoding.android_embedded.inertia.components.optical_output.protocol.DiscoveryProtocol
-import com.dogecoding.android_embedded.inertia.components.optical_output.protocol.FourBFiveB
-import com.dogecoding.android_embedded.inertia.components.optical_output.protocol.OpticalOutputProtocol
-import com.dogecoding.android_embedded.inertia.components.optical_output.protocol.OpticalProfile
-import com.dogecoding.android_embedded.inertia.components.storage.versioned_record.VersionedRecordCodec
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
+import com.dogecoding.android_embedded.inertia.components.compact_field_stream.CfsConcept
+import com.dogecoding.android_embedded.inertia.components.compact_field_stream.CfsNumeric
+import com.dogecoding.android_embedded.inertia.components.compact_field_stream.CompactFieldStreamEncoder
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.protocol.DiscoveryProtocol
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.protocol.FourBFiveB
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.protocol.OpticalProfile
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.protocol.OpticalProtocol
 import java.util.Locale
 
 /**
- * Current phase of a 1-lane monochrome (`0x00`) OpticalOutput v1 flash transmission.
+ * Current phase of a 1-lane monochrome (`0x00`) SmokeSignals Optical v1 flash transmission.
  */
 enum class TransmitPhase(val label: String) {
     IDLE("IDLE"),
@@ -47,7 +45,7 @@ data class OpticalLevelTransition(
 )
 
 /**
- * Complete Discovery v1 + 1-lane (`0x00`) Direct-NRZ 4B/5B waveform for a single OpticalOutput v1 burst.
+ * Complete Discovery v1 + 1-lane (`0x00`) Direct-NRZ 4B/5B waveform for a single SmokeSignals Optical v1 burst.
  */
 data class OpticalBurstWaveform(
     val wireBytes: ByteArray,
@@ -121,15 +119,15 @@ data class OpticalBurstWaveform(
 }
 
 /**
- * Pure-Kotlin encoder that builds wire-exact `Inertia::Components::OpticalOutput` v1 Layer 1 frames
+ * Pure-Kotlin encoder that builds wire-exact `Inertia::Components::SmokeSignals::Optical` v1 Layer 1 frames
  * and converts them into timed 1-lane monochrome (`0x00`) Discovery v1 + Direct-NRZ 4B/5B waveforms
  * suitable for driving a phone's rear camera flash (torch).
  */
 object OpticalBurstEncoder {
 
     /**
-     * Encodes wire-format OpticalOutput v1 frame bytes (`[payload][Fletcher-16 LE]` from
-     * [OpticalOutputProtocol.encodeFrameBytes]) into a timed 1-lane monochrome Discovery v1 waveform:
+     * Encodes wire-format SmokeSignals Optical v1 frame bytes (`[payload][Fletcher-16 LE]` from
+     * [OpticalProtocol.encodeFrameBytes]) into a timed 1-lane monochrome Discovery v1 waveform:
      * 1. 12 discovery cells (`1 0 1 0 1 1 0` + 5-cell profile `0x0`) @ 50 ms/cell
      * 2. 100 ms LOW handover guard (`PAYLOAD_HANDOVER_NS`)
      * 3. `(wireBytes.size * 2 + 1) * 5` Direct-NRZ 4B/5B payload + `T` cells @ 50 ms/cell
@@ -213,36 +211,33 @@ object OpticalBurstEncoder {
     }
 
     /**
-     * Builds a `VersionedRecord`-wrapped `OdometryBase` binary record that decodes cleanly in
-     * [com.dogecoding.android_embedded.inertia.components.odometry.OdometryRecordParser].
+     * Builds a sample CompactFieldStream v1 telemetry document matching Inertia's
+     * `BufferedOutputTests` golden payload (`Odometer { Counter, Uptime }`,
+     * `TemperatureCentiKelvin`).
      */
-    fun buildOdometryRecordBytes(
-        startDate: TextDate,
-        bootCounter: ULong,
-        upTimeSeconds: ULong,
-        version: Int = 1,
-        extraPayload: ByteArray = ByteArray(0),
+    fun buildSampleCfsDocumentBytes(
+        bootCounter: ULong = 42uL,
+        upTimeSeconds: ULong = 300uL,
+        temperatureCentiKelvin: ULong = 29815uL,
     ): ByteArray {
-        val payload = ByteArray(OdometryBase.PACKED_BYTE_SIZE + extraPayload.size)
-        val buffer = ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN)
-        buffer.putShort((startDate.year and 0xFFFF).toShort())
-        buffer.put((startDate.month and 0xFF).toByte())
-        buffer.put((startDate.day and 0xFF).toByte())
-        buffer.putLong(bootCounter.toLong())
-        buffer.putLong(upTimeSeconds.toLong())
-        if (extraPayload.isNotEmpty()) {
-            buffer.put(extraPayload)
-        }
-        return VersionedRecordCodec.encode(version = version, payload = payload)
+        val encoder = CompactFieldStreamEncoder()
+        encoder.writeVersion(1uL)
+        encoder.beginStructure(CfsConcept.ODOMETER)
+        encoder.writeUnsigned(CfsNumeric.COUNTER, bootCounter)
+        encoder.writeUnsigned(CfsNumeric.UPTIME, upTimeSeconds)
+        encoder.endStructure()
+        encoder.writeUnsigned(CfsNumeric.TEMPERATURE_CENTI_KELVIN, temperatureCentiKelvin)
+        encoder.finish()
+        return encoder.toByteArray()
     }
 
     /**
-     * Wraps an opaque Layer 1 payload into an OpticalOutput v1 frame `[payload][Fletcher-16 LE]`
+     * Wraps an opaque Layer 1 payload into a SmokeSignals Optical v1 frame `[payload][Fletcher-16 LE]`
      * with validated bounds (`1..maxPayloadBytes`).
      */
     fun buildValidatedFrame(
         payloadBytes: ByteArray,
-        maxPayloadBytes: Int = OpticalOutputProtocol.DEFAULT_MAX_PAYLOAD_BYTES,
+        maxPayloadBytes: Int = OpticalProtocol.DEFAULT_MAX_PAYLOAD_BYTES,
     ): ByteArray {
         require(payloadBytes.isNotEmpty()) {
             "Payload must not be empty (minimum 1 byte)"
@@ -250,7 +245,7 @@ object OpticalBurstEncoder {
         require(payloadBytes.size <= maxPayloadBytes) {
             "Payload exceeds $maxPayloadBytes bytes (${payloadBytes.size} B)"
         }
-        return OpticalOutputProtocol.encodeFrameBytes(payloadBytes)
+        return OpticalProtocol.encodeFrameBytes(payloadBytes)
     }
 
     /**

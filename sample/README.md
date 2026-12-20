@@ -1,17 +1,16 @@
 # AndroidEmbedded Sample App
 
-Standalone demo catalog and hardware validation bench showcasing the components provided by `com.dogecoding:android-embedded`.
+Standalone single-Activity (`MainActivity`) demo catalog (`DemoCatalogFragment`) and hardware validation bench showcasing the components provided by `com.dogecoding:android-embedded`.
 
 ## Included Demos
 
-1. **OpticalOutput Scanner** (`OpticalScannerActivity`) — CameraX + OpticalOutput v1 receiver supporting 1–64× monochrome (`0x00–0x06`) and 1–64× RGB (`0x08–0x0E`) strips, live byte counter, rolling hex preview, and generic payload / `OdometryBase` inspection.
-2. **OpticalOutput Flash Transmitter** (`OpticalTransmitterActivity`) — 1-Lane (`0x00`, 16 bps) OpticalOutput v1 transmitter using the phone's rear Camera2 torch. Point a second phone running *OpticalOutput Scanner* at the flash.
-3. **OpticalOutput Screen Strip Tx** (`OpticalScreenTransmitterActivity`) — Multi-lane monochrome (1–64×) and RGB color-laned (1–64×, up to 3,072 bps) high-contrast on-screen LED strip emitter.
-4. **3D Orientation & Replay Recorder** (`OrientationDemoActivity`) — OpenGL ES 3 `OrientationVisualizerView` driven by live phone IMU (`TYPE_ROTATION_VECTOR`) or manual Euler sliders, paired with Room-backed `ReplayRecorder` and JSON / standalone offline HTML `ReplayExporter`.
-5. **Haptic DAC Playground** (`HapticDemoActivity`) — Interactive tester for `HapticEngine` / `HapticDAC` vibration primitives and multi-step sequences.
-6. **VirtualPad & Gamepad Inspector** (`VirtualPadDemoActivity`) — `VirtualPadView` live renderer, `GamepadManager` + `VirtualPadViewModel` HID controller support, `WriteVirtualPad` on-screen simulator, and raw bitmask/axis readout.
-7. **Serial & COBS UART Console** (`SerialConsoleActivity`) — Virtual Loopback (zero hardware needed), USB OTG (`UsbSerial`), and BLE UART (`BleConnectDialog` / NUS / Vollgo6328) paired with `SerialDebugView` and `UartMessenger` (COBS + Fletcher-16 framing).
-8. **Cloud Sync Status & Setup** (`CloudDemoActivity`) — Out-of-the-box `CloudStatusView` animation preview, runtime config diagnostics with automatic signing fingerprints, and live Google Drive / Microsoft OneDrive sign-in & quota check via `CloudStorageViewModel`.
+1. **SmokeSignals Optical Scanner** (`SampleOpticalScannerFragment`) — CameraX + SmokeSignals Optical v1 receiver supporting 1–64× monochrome (`0x00–0x06`) and 1–64× RGB (`0x08–0x0E`) strips, live byte counter, rolling hex preview, and generic Layer 1 / `CompactFieldStream` inspection.
+2. **SmokeSignals Optical Transmitter** (`OpticalTransmitterFragment`) — Unified SmokeSignals Optical v1 transmitter supporting 1-lane monochrome (`0x00`) rear Camera2 torch (auto-disabled in RGB or multi-lane modes) and 1–64× monochrome or RGB (up to 3,072 bps) screen strips, with UTF-8, CFS, and raw hex payloads.
+3. **3D Orientation & Replay Recorder** (`OrientationDemoFragment`) — OpenGL ES 3 `OrientationVisualizerView` driven by live phone IMU (`TYPE_ROTATION_VECTOR`) or manual Euler sliders, paired with Room-backed `ReplayRecorder` and JSON / standalone offline HTML `ReplayExporter`.
+4. **Haptic DAC Playground** (`HapticDemoFragment`) — Interactive tester for `HapticEngine` / `HapticDAC` vibration primitives and multi-step sequences.
+5. **VirtualPad & Gamepad Inspector** (`VirtualPadDemoFragment`) — `VirtualPadView` live renderer, `GamepadManager` + `VirtualPadViewModel` HID controller support, `WriteVirtualPad` on-screen simulator, and raw bitmask/axis readout.
+6. **Serial & COBS UART Console** (`SerialConsoleFragment`) — Virtual Loopback (zero hardware needed), USB OTG (`UsbSerial`), and BLE UART (`BleConnectDialog` / NUS / Vollgo6328) paired with `SerialDebugView` and `UartMessenger` (COBS + Fletcher-16 framing).
+7. **Cloud Sync Status & Setup** (`CloudDemoFragment`) — Out-of-the-box `CloudStatusView` animation preview, runtime config diagnostics with automatic signing fingerprints, and live Google Drive / Microsoft OneDrive sign-in & quota check via `CloudStorageViewModel`.
 
 ---
 

@@ -10,11 +10,9 @@ import android.os.SystemClock
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.TextView
 import android.widget.Toast
-import androidx.activity.enableEdgeToEdge
-import androidx.appcompat.app.AppCompatActivity
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
+import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -25,9 +23,10 @@ import com.dogecoding.android_embedded.inertia.components.replay.database.Replay
 import com.dogecoding.android_embedded.inertia.components.replay.model.SurfaceDefinition
 import com.dogecoding.android_embedded.inertia.components.surface.Surface
 import com.dogecoding.android_embedded.sample.R
-import com.dogecoding.android_embedded.sample.databinding.ActivityOrientationDemoBinding
+import com.dogecoding.android_embedded.sample.applySystemBarInsets
+import com.dogecoding.android_embedded.sample.databinding.FragmentOrientationDemoBinding
+import com.dogecoding.android_embedded.sample.navigateBack
 import com.google.android.material.button.MaterialButton
-import android.widget.TextView
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
@@ -43,9 +42,10 @@ import kotlin.math.roundToInt
  * paired with [ReplayRecorder] and [com.dogecoding.android_embedded.inertia.components.replay.export.ReplayExporter]
  * to record orientation surfaces to Room and export JSON or standalone offline HTML replays.
  */
-class OrientationDemoActivity : AppCompatActivity(), SensorEventListener {
+class OrientationDemoFragment : Fragment(), SensorEventListener {
 
-    private lateinit var binding: ActivityOrientationDemoBinding
+    private var _binding: FragmentOrientationDemoBinding? = null
+    private val binding get() = _binding!!
 
     private lateinit var sensorManager: SensorManager
     private var rotationSensor: Sensor? = null
@@ -72,34 +72,27 @@ class OrientationDemoActivity : AppCompatActivity(), SensorEventListener {
 
     private lateinit var sessionAdapter: ReplaySessionAdapter
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
-        super.onCreate(savedInstanceState)
-        binding = ActivityOrientationDemoBinding.inflate(layoutInflater)
-        setContentView(binding.root)
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?,
+    ): View {
+        _binding = FragmentOrientationDemoBinding.inflate(inflater, container, false)
+        return binding.root
+    }
 
-        val baseLeft = binding.rootLayout.paddingLeft
-        val baseTop = binding.rootLayout.paddingTop
-        val baseRight = binding.rootLayout.paddingRight
-        val baseBottom = binding.rootLayout.paddingBottom
-        ViewCompat.setOnApplyWindowInsetsListener(binding.rootLayout) { v, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            v.setPadding(
-                baseLeft + bars.left,
-                baseTop + bars.top,
-                baseRight + bars.right,
-                baseBottom + bars.bottom,
-            )
-            insets
-        }
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        binding.rootLayout.applySystemBarInsets()
 
-        sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        val context = requireContext()
+        sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
         rotationSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
             ?: sensorManager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
 
         replayRecorder = ReplayRecorder(
-            context = applicationContext,
-            scope = lifecycleScope,
+            context = context.applicationContext,
+            scope = viewLifecycleOwner.lifecycleScope,
             config = ReplayConfig(heartbeatIntervalMs = 250L),
         )
 
@@ -110,17 +103,22 @@ class OrientationDemoActivity : AppCompatActivity(), SensorEventListener {
 
     override fun onResume() {
         super.onResume()
-        binding.orientationVisualizer.onResume()
+        _binding?.orientationVisualizer?.onResume()
         updateSensorRegistration()
     }
 
     override fun onPause() {
         super.onPause()
         sensorManager.unregisterListener(this)
-        binding.orientationVisualizer.onPause()
+        _binding?.orientationVisualizer?.onPause()
         if (replayRecorder.isRecordingActive()) {
             replayRecorder.stopSession()
         }
+    }
+
+    override fun onDestroyView() {
+        super.onDestroyView()
+        _binding = null
     }
 
     private fun setupVisualizer() {
@@ -139,7 +137,7 @@ class OrientationDemoActivity : AppCompatActivity(), SensorEventListener {
     }
 
     private fun setupControls() {
-        binding.backButton.setOnClickListener { finish() }
+        binding.backButton.setOnClickListener { navigateBack() }
 
         if (rotationSensor == null) {
             usePhoneImu = false
@@ -205,7 +203,7 @@ class OrientationDemoActivity : AppCompatActivity(), SensorEventListener {
             onExportJson = { session -> exportSession(session, html = false) },
             onExportHtml = { session -> exportSession(session, html = true) },
         )
-        binding.sessionsRecycler.layoutManager = LinearLayoutManager(this)
+        binding.sessionsRecycler.layoutManager = LinearLayoutManager(requireContext())
         binding.sessionsRecycler.adapter = sessionAdapter
 
         binding.recordButton.setOnClickListener {
@@ -237,21 +235,22 @@ class OrientationDemoActivity : AppCompatActivity(), SensorEventListener {
                         displayYawDeg,
                     ),
                 )
-                Toast.makeText(this, R.string.orientation_event_marked, Toast.LENGTH_SHORT).show()
+                Toast.makeText(requireContext(), R.string.orientation_event_marked, Toast.LENGTH_SHORT).show()
             }
         }
 
         replayRecorder.state.onEach { state ->
+            val currentBinding = _binding ?: return@onEach
             when (state) {
                 is ReplayState.Idle -> {
-                    binding.recordButton.text = getString(R.string.orientation_start_rec)
-                    binding.markEventButton.isEnabled = false
-                    binding.replayStatusText.text = getString(R.string.orientation_replay_idle)
+                    currentBinding.recordButton.text = getString(R.string.orientation_start_rec)
+                    currentBinding.markEventButton.isEnabled = false
+                    currentBinding.replayStatusText.text = getString(R.string.orientation_replay_idle)
                 }
                 is ReplayState.Recording -> {
-                    binding.recordButton.text = getString(R.string.orientation_stop_rec)
-                    binding.markEventButton.isEnabled = true
-                    binding.replayStatusText.text = String.format(
+                    currentBinding.recordButton.text = getString(R.string.orientation_stop_rec)
+                    currentBinding.markEventButton.isEnabled = true
+                    currentBinding.replayStatusText.text = String.format(
                         Locale.US,
                         "REC %s • %.1fs • %d frames",
                         state.sessionId,
@@ -260,27 +259,29 @@ class OrientationDemoActivity : AppCompatActivity(), SensorEventListener {
                     )
                 }
                 is ReplayState.Disabled -> {
-                    binding.recordButton.text = getString(R.string.orientation_start_rec)
-                    binding.markEventButton.isEnabled = false
-                    binding.replayStatusText.text = getString(R.string.orientation_replay_disabled)
+                    currentBinding.recordButton.text = getString(R.string.orientation_start_rec)
+                    currentBinding.markEventButton.isEnabled = false
+                    currentBinding.replayStatusText.text = getString(R.string.orientation_replay_disabled)
                 }
                 is ReplayState.Error -> {
-                    binding.recordButton.text = getString(R.string.orientation_start_rec)
-                    binding.markEventButton.isEnabled = false
-                    binding.replayStatusText.text = state.message
+                    currentBinding.recordButton.text = getString(R.string.orientation_start_rec)
+                    currentBinding.markEventButton.isEnabled = false
+                    currentBinding.replayStatusText.text = state.message
                 }
             }
-        }.launchIn(lifecycleScope)
+        }.launchIn(viewLifecycleOwner.lifecycleScope)
 
         replayRecorder.getAllSessions().onEach { sessions ->
+            val currentBinding = _binding ?: return@onEach
             sessionAdapter.submitList(sessions.take(10))
-            binding.emptySessionsText.visibility = if (sessions.isEmpty()) View.VISIBLE else View.GONE
-        }.launchIn(lifecycleScope)
+            currentBinding.emptySessionsText.visibility = if (sessions.isEmpty()) View.VISIBLE else View.GONE
+        }.launchIn(viewLifecycleOwner.lifecycleScope)
     }
 
     private fun exportSession(session: ReplaySessionEntity, html: Boolean) {
-        lifecycleScope.launch {
-            val dir = File(getExternalFilesDir("replays") ?: filesDir, "exports").apply { mkdirs() }
+        val context = requireContext()
+        viewLifecycleOwner.lifecycleScope.launch {
+            val dir = File(context.getExternalFilesDir("replays") ?: context.filesDir, "exports").apply { mkdirs() }
             val ext = if (html) "html" else "json"
             val outFile = File(dir, "${session.sessionId}.$ext")
             val ok = if (html) {
@@ -295,15 +296,16 @@ class OrientationDemoActivity : AppCompatActivity(), SensorEventListener {
                     outputFile = outFile,
                 )
             }
+            val currentBinding = _binding ?: return@launch
             if (ok) {
-                binding.exportResultText.visibility = View.VISIBLE
-                binding.exportResultText.text = getString(
+                currentBinding.exportResultText.visibility = View.VISIBLE
+                currentBinding.exportResultText.text = getString(
                     R.string.orientation_export_saved,
                     outFile.absolutePath,
                     outFile.length() / 1024.0,
                 )
             } else {
-                Toast.makeText(this@OrientationDemoActivity, R.string.orientation_export_failed, Toast.LENGTH_SHORT).show()
+                Toast.makeText(requireContext(), R.string.orientation_export_failed, Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -322,7 +324,7 @@ class OrientationDemoActivity : AppCompatActivity(), SensorEventListener {
     }
 
     override fun onSensorChanged(event: SensorEvent) {
-        if (!usePhoneImu) return
+        if (!usePhoneImu || _binding == null) return
         if (event.sensor.type != Sensor.TYPE_ROTATION_VECTOR &&
             event.sensor.type != Sensor.TYPE_GAME_ROTATION_VECTOR
         ) {
@@ -344,12 +346,13 @@ class OrientationDemoActivity : AppCompatActivity(), SensorEventListener {
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
     private fun applyOrientation(pitch: Float, roll: Float, yaw: Float) {
+        val currentBinding = _binding ?: return
         displayPitchDeg = pitch
         displayRollDeg = roll
         displayYawDeg = yaw
 
-        binding.orientationVisualizer.updateOrientation(pitch, roll, yaw)
-        binding.telemetryReadout.text = String.format(
+        currentBinding.orientationVisualizer.updateOrientation(pitch, roll, yaw)
+        currentBinding.telemetryReadout.text = String.format(
             Locale.US,
             "Pitch: %+6.1f°   Roll: %+6.1f°   Yaw: %+6.1f°",
             pitch,
