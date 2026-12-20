@@ -1,13 +1,13 @@
 # AndroidEmbedded
 
-Collection of Android utilities and integration modules for communicating with and testing embedded devices (Inertia, UartInterface, VirtualPad, BLE/USB serial, and OpticalOutput).
+Collection of Android utilities and integration modules for communicating with and testing embedded devices (Inertia, UartInterface, VirtualPad, BLE/USB serial, and SmokeSignals).
 
 ## Projects
 
 This repository contains two independent Gradle projects:
 
 - `library/` (`com.dogecoding:android-embedded`) — Standalone reusable Android library project (`minSdk 28`, `compileSdk 36`, Java/Kotlin JVM 11).
-- `sample/` (`com.dogecoding.android_embedded.sample`) — Standalone showcase & firmware validation app that consumes `../library` via Gradle composite build (just like external consumer apps), featuring the generic **OpticalOutput Scanner** bench pairing with `Inertia`'s `OpticalOutputLed` and `IntegerRay`'s `OpticalOutputStrip`.
+- `sample/` (`com.dogecoding.android_embedded.sample`) — Standalone showcase & firmware validation app that consumes `../library` via Gradle composite build (just like external consumer apps), featuring the generic **SmokeSignals Optical Scanner** bench pairing with `Inertia::Components::SmokeSignals::Optical` transmitters.
 
 ## Consuming `library/` via Gradle Composite Build
 
@@ -31,16 +31,27 @@ dependencies {
 
 ## Embedded Integrations
 
+### MicroPrimitive
+
+Embedded Library: https://github.com/GitMoDu/MicroPrimitive
+
+- **Checksums (`micro_primitive.checksum`)**: `Fletcher16` (`Calculator16`) and `Fletcher32` (`Calculator32`) with streaming updates, saved state, and non-destructive digests
+- **Encoding (`micro_primitive.encoding`)**: `Cobs` (Consistent Overhead Byte Stuffing), `Uleb128`, and `Sleb128`
+- **Line Coding (`micro_primitive.line_coding`)**: `FourBFiveBCodebook`, `StandardFourBFiveBCodebook`, and `FourBFiveBCodec`
+
 ### Inertia
 
 Embedded Library: https://github.com/GitMoDu/Inertia
 
-- **OpticalOutput (`inertia.components.optical_output`)**:
-  - CameraX high-FPS capture (`CameraCaptureController`, `OpticalFrameAnalyzer`, `GyroMotionTracker`)
-  - Discovery v1 (`1 0 1 0 1 1 0` + 5-cell balanced 4B/5B profile + 100 ms handover) + generalized `N`-lane Direct-NRZ DC-balanced 4B/5B monochrome (`0x00..0x06`) and RGB color-laned (`0x08..0x0E`) protocol decoders (`FourBFiveB`, `FourBFiveBDecoder`, `ParallelLaneDecoder`, `RgbPrototypeDemapper`, `PacketFramer`, `OpticalOutputPacket`, `OpticalReceiverPipeline`)
+- **CompactFieldStream (`inertia.components.compact_field_stream`)**:
+  - Streaming encoder/decoder (`CompactFieldStreamEncoder`, `CompactFieldStreamDecoder`), provisional vocabulary (`CfsConcept`, `CfsNumeric`, `CfsMeta`), and immutable tree parser & pretty formatter (`CompactFieldStreamDocument`) mirroring `Inertia/src/Components/CompactFieldStream/`
+- **SmokeSignals (`inertia.components.smoke_signals`, `inertia.components.smoke_signals.optical`)**:
+  - Transport-agnostic Layer 1 packet & receiver lifecycle contracts (`SmokeSignalMedium`, `SmokeSignalPacket`, `ReceiverStatus`, `ScannerEventKind`, `ScannerNotificationEvent`) leaving room for future `smoke_signals.acoustic` transports
+  - Optical CameraX high-FPS capture (`CameraCaptureController`, `OpticalFrameAnalyzer`, `GyroMotionTracker`)
+  - Discovery v1 (`1 0 1 0 1 1 0` + 5-cell balanced 4B/5B profile + 100 ms handover) + generalized `N`-lane Direct-NRZ DC-balanced 4B/5B monochrome (`0x00..0x06`) and RGB color-laned (`0x08..0x0E`) protocol decoders (`FourBFiveB`, `FourBFiveBDecoder`, `ParallelLaneDecoder`, `RgbPrototypeDemapper`, `PacketFramer`, `OpticalProtocol`, `CapturedOpticalPacket`, `OpticalReceiverPipeline`)
   - Strip tracking, ROI sampling, and viewfinder overlay (`OpticalStripTracker`, `RoiBlobSampler`, `BlobOverlayView`)
-- **Odometry & Versioned Records (`inertia.components.odometry`, `inertia.components.storage.versioned_record`, `inertia.core.checksum`)**:
-  - `Fletcher16`, `Fletcher32`, `VersionedRecordCodec`, `OdometryBase`, `OdometryRecordParser`, `TextDate`
+- **Odometry & Versioned Records (`inertia.components.odometry`, `inertia.components.storage.versioned_record`)**:
+  - `VersionedRecordCodec`, `OdometryBase`, `OdometryRecordParser`, `TextDate`
 - **Logging, Replay & Surfaces (`inertia.components.log`, `inertia.components.replay`, `inertia.components.surface`)**:
   - Structured log models, formatters, Room log storage, `LogView`, replay recording, and payload surfaces
 

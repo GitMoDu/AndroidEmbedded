@@ -27,7 +27,7 @@
             app:scaleType="fillCenter" />
 
         <!-- Custom Canvas Overlay drawing QR-style viewfinder brackets & optical lane reticles -->
-        <com.dogecoding.android_embedded.inertia.components.optical_output.view.BlobOverlayView
+        <com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.view.BlobOverlayView
             android:id="@+id/blob_overlay_view"
             android:layout_width="match_parent"
             android:layout_height="match_parent" />

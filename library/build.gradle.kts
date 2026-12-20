@@ -100,7 +100,7 @@ dependencies {
     api(libs.androidx.room.ktx)
     add("kapt", libs.androidx.room.compiler)
 
-    // CameraX & coroutines for inertia.components.optical_output
+    // CameraX & coroutines for inertia.components.smoke_signals.optical
     api(libs.androidx.camera.core)
     api(libs.androidx.camera.camera2)
     api(libs.androidx.camera.lifecycle)
