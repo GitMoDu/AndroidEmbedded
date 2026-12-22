@@ -647,6 +647,153 @@ class OpticalProtocolTest {
     )
 
     @Test
+    fun pipeline_fourLaneBurst_emitsStreamSessionAndMonotonicProgressAcrossStages() {
+        val sampler = ScriptedBlobSampler()
+        val pipeline = OpticalReceiverPipeline(blobSampler = sampler)
+        pipeline.setArmed(true)
+
+        val observedStages = mutableSetOf<DiscoveryStage>()
+        var sawInactiveDuringDiscovery = false
+        var sawActiveDuringHandover = false
+        var maxHandoverProgress = 0f
+        var maxSymbolsDuringPayload = 0
+        var maxCellsDuringPayload = 0
+        var maxElapsedMs = 0L
+        val sessionIdsWhileActive = mutableSetOf<Long>()
+
+        fun recordState() {
+            val s = pipeline.state.value
+            observedStages.add(s.discoveryStage)
+            if (s.discoveryStage == DiscoveryStage.TRAINING ||
+                s.discoveryStage == DiscoveryStage.READING_DESCRIPTOR
+            ) {
+                if (!s.isValidStreamActive) sawInactiveDuringDiscovery = true
+            }
+            if (s.discoveryStage == DiscoveryStage.PAYLOAD_GUARD) {
+                if (s.isValidStreamActive) sawActiveDuringHandover = true
+                if (s.discoveryStepProgress > maxHandoverProgress) {
+                    maxHandoverProgress = s.discoveryStepProgress
+                }
+            }
+            if (s.isValidStreamActive) {
+                sessionIdsWhileActive.add(s.streamSessionId)
+                if (s.streamElapsedMs > maxElapsedMs) maxElapsedMs = s.streamElapsedMs
+            }
+            if (s.discoveryStage == DiscoveryStage.PAYLOAD_PARALLEL) {
+                if (s.symbolsReceivedInBurst > maxSymbolsDuringPayload) {
+                    maxSymbolsDuringPayload = s.symbolsReceivedInBurst
+                }
+                if (s.symbolCellProgress > maxCellsDuringPayload) {
+                    maxCellsDuringPayload = s.symbolCellProgress
+                }
+            }
+        }
+
+        val framePeriodNs = 16_666_667L
+        val afterFirst = feedFourLaneBurst(
+            pipeline = pipeline,
+            sampler = sampler,
+            frameBytes = goldenFrameBytes,
+            startNs = 100_000_000L,
+            framePeriodNs = framePeriodNs,
+            onFrameFed = ::recordState,
+        )
+
+        assertThat(pipeline.state.value.captureSequence).isEqualTo(1L)
+        assertThat(observedStages).contains(DiscoveryStage.READING_DESCRIPTOR)
+        assertThat(observedStages).contains(DiscoveryStage.PAYLOAD_GUARD)
+        assertThat(observedStages).contains(DiscoveryStage.PAYLOAD_PARALLEL)
+        assertThat(sawInactiveDuringDiscovery).isTrue()
+        assertThat(sawActiveDuringHandover).isTrue()
+        assertThat(maxHandoverProgress).isGreaterThan(0.5f)
+        assertThat(sessionIdsWhileActive).containsExactly(1L)
+        assertThat(maxSymbolsDuringPayload).isAtLeast(4)
+        assertThat(maxCellsDuringPayload).isAtLeast(1)
+        assertThat(maxElapsedMs).isGreaterThan(100L)
+
+        // After capture, live progress counters reset cleanly while streamSessionId stays monotonic.
+        assertThat(pipeline.state.value.isValidStreamActive).isFalse()
+        assertThat(pipeline.state.value.symbolsReceivedInBurst).isEqualTo(0)
+        assertThat(pipeline.state.value.symbolCellProgress).isEqualTo(0)
+        assertThat(pipeline.state.value.streamElapsedMs).isEqualTo(0L)
+        assertThat(pipeline.state.value.streamSessionId).isEqualTo(1L)
+
+        // A second valid stream increments streamSessionId to 2.
+        feedFourLaneBurst(
+            pipeline = pipeline,
+            sampler = sampler,
+            frameBytes = goldenFrameBytes,
+            startNs = afterFirst + 100_000_000L,
+            framePeriodNs = framePeriodNs,
+            onFrameFed = ::recordState,
+        )
+        assertThat(pipeline.state.value.captureSequence).isEqualTo(2L)
+        assertThat(pipeline.state.value.streamSessionId).isEqualTo(2L)
+        assertThat(sessionIdsWhileActive).containsExactly(1L, 2L)
+    }
+
+    @Test
+    fun pipeline_oneLaneMonochromeBurst_tracksHalfByteSymbolsAndCellProgress() {
+        val sampler = ScriptedBlobSampler()
+        val pipeline = OpticalReceiverPipeline(blobSampler = sampler)
+        pipeline.setArmed(true)
+
+        val payload = byteArrayOf(0x12, 0x34, 0x56)
+        val frameBytes = OpticalProtocol.encodeFrameBytes(payload)
+        val cellNs = DiscoveryProtocol.CELL_PERIOD_NS
+        val discLevels = DiscoveryProtocol.encodeDiscoveryLevels(OpticalProfile.LANES_1)
+        val payLevels = FourBFiveB.encodeParallelLevels(frameBytes, streamCount = 1)[0]
+        val framePeriodNs = 16_666_667L
+
+        var sawOddSymbolCount = false
+        var maxCellProgress = 0
+        var maxSymbols = 0
+        var sawStreamSession1 = false
+
+        var ts = 100_000_000L
+        repeat(2) {
+            sampler.nextSnapshot = makeUniformSnapshot(ts, 0.05f)
+            pipeline.onFrame(dummyLuminanceFrame(ts))
+            ts += framePeriodNs
+        }
+        val discStart = ts
+        val discEnd = discStart + discLevels.size * cellNs
+        val payStart = discEnd + DiscoveryProtocol.PAYLOAD_HANDOVER_NS
+        val payEnd = payStart + payLevels.size * cellNs
+        val endNs = payEnd + DiscoveryProtocol.TRAILING_PAUSE_NS
+
+        while (ts <= endNs) {
+            val lum = when {
+                ts < discStart -> 0.05f
+                ts < discEnd -> if (discLevels[((ts - discStart) / cellNs).toInt().coerceIn(0, discLevels.lastIndex)]) 0.95f else 0.05f
+                ts < payStart -> 0.05f
+                ts < payEnd -> if (payLevels[((ts - payStart) / cellNs).toInt().coerceIn(0, payLevels.lastIndex)]) 0.95f else 0.05f
+                else -> 0.05f
+            }
+            sampler.nextSnapshot = makeUniformSnapshot(ts, lum)
+            pipeline.onFrame(dummyLuminanceFrame(ts))
+
+            val s = pipeline.state.value
+            if (s.discoveryStage == DiscoveryStage.PAYLOAD_MONOCHROME) {
+                if (s.streamSessionId == 1L) sawStreamSession1 = true
+                if (s.symbolsReceivedInBurst % 2 == 1) sawOddSymbolCount = true
+                if (s.symbolsReceivedInBurst > maxSymbols) maxSymbols = s.symbolsReceivedInBurst
+                if (s.symbolCellProgress > maxCellProgress) maxCellProgress = s.symbolCellProgress
+            }
+            ts += framePeriodNs
+        }
+
+        assertThat(pipeline.state.value.captureSequence).isEqualTo(1L)
+        assertThat(pipeline.state.value.lastCapturedPacket?.payloadBytes).isEqualTo(payload)
+        assertThat(sawStreamSession1).isTrue()
+        assertThat(sawOddSymbolCount).isTrue()
+        assertThat(maxSymbols).isAtLeast(frameBytes.size * 2 - 1)
+        assertThat(maxCellProgress).isAtLeast(3)
+        assertThat(pipeline.state.value.symbolsReceivedInBurst).isEqualTo(0)
+        assertThat(pipeline.state.value.streamElapsedMs).isEqualTo(0L)
+    }
+
+    @Test
     fun capturedOpticalPacket_implementsSmokeSignalPacketContract() {
         val packet: SmokeSignalPacket = CapturedOpticalPacket(
             payloadBytes = goldenPayloadBytes,

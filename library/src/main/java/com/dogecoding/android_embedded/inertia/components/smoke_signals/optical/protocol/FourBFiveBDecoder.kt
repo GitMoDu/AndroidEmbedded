@@ -120,6 +120,29 @@ class FourBFiveBDecoder(
         }
     }
 
+    val currentGroupBitCount: Int
+        get() = groupBitCount
+
+    /**
+     * Normalized `0f..1f` progress within the current active discovery / handover / symbol stage
+     * for live UI feedback.
+     */
+    fun stageProgress(timestampNs: Long): Float = when (state) {
+        State.SEEK_TRAINING -> 0f
+        State.READ_VERSION ->
+            (prefixCellsElapsed.toFloat() / DiscoveryProtocol.PREFIX_CELLS.toFloat()).coerceIn(0.15f, 1f)
+        State.READ_PROFILE ->
+            (groupBitCount.toFloat() / DiscoveryProtocol.PROFILE_CELLS.toFloat()).coerceIn(0f, 1f)
+        State.PAYLOAD_HANDOVER -> if (handoverPeriodNs > 0L) {
+            ((timestampNs - handoverStartNs).toFloat() / handoverPeriodNs.toFloat()).coerceIn(0f, 1f)
+        } else {
+            1f
+        }
+        State.PAYLOAD_MONOCHROME ->
+            (groupBitCount.toFloat() / DiscoveryProtocol.CELLS_PER_GROUP.toFloat()).coerceIn(0f, 1f)
+        State.PAYLOAD_DELEGATED_PARALLEL -> 0f
+    }
+
     val stage: DiscoveryStage
         get() = when (state) {
             State.SEEK_TRAINING -> DiscoveryStage.SEEK_DISCOVERY

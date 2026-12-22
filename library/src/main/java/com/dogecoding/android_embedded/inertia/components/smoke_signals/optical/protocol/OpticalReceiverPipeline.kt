@@ -11,6 +11,7 @@ import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.BlobSampler
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.DetectedBitDirection
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.FrameBlobSnapshot
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.LaneCountMode
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.LuminanceFrame
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.RoiBlobSampler
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripCutoutQuad
@@ -89,6 +90,8 @@ class OpticalReceiverPipeline(
     private var armed: Boolean = true
 
     private var captureSequence: Long = 0L
+    private var streamSessionId: Long = 0L
+    private var activeStreamStartedAtNs: Long = 0L
     private var lastCaptureIdleActive: Boolean = false
     private var lastCapturedProfile: OpticalProfile? = null
     private var lastCapturedDirection: DetectedBitDirection? = null
@@ -98,6 +101,9 @@ class OpticalReceiverPipeline(
 
     @Volatile
     private var autoTrackingEnabled: Boolean = blobDetector !is StubBlobDetector
+
+    @Volatile
+    private var laneCountMode: LaneCountMode = LaneCountMode.AUTO
 
     @Volatile
     private var bitOrderMode: BitOrderMode = BitOrderMode.AUTO
@@ -135,6 +141,10 @@ class OpticalReceiverPipeline(
                 activeDirection = null,
                 bytesReceivedInBurst = 0,
                 expectedBytesInBurst = null,
+                discoveryStepProgress = 0f,
+                symbolsReceivedInBurst = 0,
+                symbolCellProgress = 0,
+                streamElapsedMs = 0L,
                 lastError = null,
                 lastCapturedPacket = if (isArmed) null else it.lastCapturedPacket,
                 debug = it.debug.copy(
@@ -173,6 +183,10 @@ class OpticalReceiverPipeline(
                 clockTicksObserved = 0L,
                 bytesReceivedInBurst = 0,
                 expectedBytesInBurst = null,
+                discoveryStepProgress = 0f,
+                symbolsReceivedInBurst = 0,
+                symbolCellProgress = 0,
+                streamElapsedMs = 0L,
                 lastError = null,
                 status = if (armed) ReceiverStatus.ARMED else ReceiverStatus.DISARMED,
                 debug = it.debug.copy(
@@ -238,6 +252,36 @@ class OpticalReceiverPipeline(
         if (blobSampler is RoiBlobSampler) {
             blobSampler.autoAdaptive = enabled
             blobSampler.reset()
+        }
+    }
+
+    fun setLaneCountMode(mode: LaneCountMode) {
+        if (laneCountMode == mode) return
+        laneCountMode = mode
+        blobDetector.setManualLaneCount(mode.laneCount)
+        clearAllPartialDecodeState(clearRecent = false, clearLockedProfile = true)
+        pipelineLastError = null
+        pipelineStatusStickyError = false
+        blobDetector.reset()
+        blobSampler.reset()
+        lockTracker.resetLockState()
+        laneLevelTracker.resetPrevFrame()
+        val trackStatus = if (autoTrackingEnabled) TrackingStatus.SEARCHING else TrackingStatus.MANUAL
+        _state.update {
+            it.copy(
+                discoveryStage = DiscoveryStage.SEEK_DISCOVERY,
+                activeProfile = null,
+                laneCountMode = mode,
+                regions = manualRegions,
+                cutoutQuad = null,
+                trackingStatus = trackStatus,
+                debug = it.debug.copy(
+                    discoveryStage = DiscoveryStage.SEEK_DISCOVERY,
+                    activeProfile = null,
+                    laneCountMode = mode,
+                    trackingStatus = trackStatus,
+                ),
+            )
         }
     }
 
@@ -428,6 +472,8 @@ class OpticalReceiverPipeline(
 
                 is FourBFiveBDecodeEvent.DescriptorValidated -> {
                     val desc = decodeEvent.descriptor
+                    streamSessionId++
+                    activeStreamStartedAtNs = frame.timestampNs
                     rgbCalibrator.recordDiscoveryTiming(
                         discoveryStartNs = decodeEvent.discoveryStartNs,
                         descriptorEndNs = decodeEvent.descriptorEndNs,
@@ -794,6 +840,7 @@ class OpticalReceiverPipeline(
     }
 
     private fun handleDiscoveryFailed(decodeEvent: FourBFiveBDecodeEvent.Failed) {
+        activeStreamStartedAtNs = 0L
         parallelLaneDecoder.reset()
         lockTracker.onDiscoveryFailed(blobDetector)
         resetDiscoveryLaneCalibration()
@@ -883,6 +930,29 @@ class OpticalReceiverPipeline(
             lastCapturedDirection = lastCapturedDirection,
         )
         val totalTicks = payloadCoordinator.totalTicks()
+        val stepProgress = when (currentStage) {
+            DiscoveryStage.PAYLOAD_PARALLEL ->
+                (parallelLaneDecoder.currentGroupBitCount.toFloat() / DiscoveryProtocol.CELLS_PER_GROUP.toFloat())
+                    .coerceIn(0f, 1f)
+            else -> discoveryDecoder.stageProgress(frame.timestampNs)
+        }
+        val symbolsRx = payloadCoordinator.symbolsReceivedInBurst(
+            stage = currentStage,
+            bitOrderMode = bitOrderMode,
+            activeProfile = discoveryDecoder.activeDescriptor?.profile,
+        )
+        val cellProgress = when (currentStage) {
+            DiscoveryStage.READING_DESCRIPTOR,
+            DiscoveryStage.PAYLOAD_MONOCHROME,
+            -> discoveryDecoder.currentGroupBitCount
+            DiscoveryStage.PAYLOAD_PARALLEL -> parallelLaneDecoder.currentGroupBitCount
+            else -> 0
+        }
+        val elapsedMs = if (activeStreamStartedAtNs > 0L && frame.timestampNs >= activeStreamStartedAtNs) {
+            (frame.timestampNs - activeStreamStartedAtNs) / 1_000_000L
+        } else {
+            0L
+        }
         val displayRegions = CutoutFrameSampler.tagRegionsWithLogicalLanes(
             regions = samplingRegions,
             logicalLaneCount = currentProfile?.laneCount,
@@ -906,6 +976,11 @@ class OpticalReceiverPipeline(
                 clockTicksObserved = totalTicks,
                 bytesReceivedInBurst = bytesRx,
                 expectedBytesInBurst = expectedBytes,
+                streamSessionId = streamSessionId,
+                discoveryStepProgress = stepProgress,
+                symbolsReceivedInBurst = symbolsRx,
+                symbolCellProgress = cellProgress,
+                streamElapsedMs = elapsedMs,
                 lastError = errText,
                 debug = debugTelemetry,
             )
@@ -962,6 +1037,11 @@ class OpticalReceiverPipeline(
                 clockTicksObserved = totalTicks,
                 bytesReceivedInBurst = 0,
                 expectedBytesInBurst = null,
+                streamSessionId = streamSessionId,
+                discoveryStepProgress = 0f,
+                symbolsReceivedInBurst = 0,
+                symbolCellProgress = 0,
+                streamElapsedMs = 0L,
                 captureSequence = captureSequence,
                 lastCapturedPacket = packet,
                 captureHistory = listOf(packet) + it.captureHistory.take(19),
@@ -993,6 +1073,7 @@ class OpticalReceiverPipeline(
         clearRecent: Boolean = false,
         clearLockedProfile: Boolean = true,
     ) {
+        activeStreamStartedAtNs = 0L
         discoveryDecoder.reset()
         parallelLaneDecoder.reset()
         lockTracker.resetDiscoverySourceState(clearLockedProfile = clearLockedProfile)
@@ -1057,6 +1138,7 @@ class OpticalReceiverPipeline(
             monochromeExpectedBytes = payloadCoordinator.monochromeExpectedBytes,
             monochromeRecentHexBytes = payloadCoordinator.monochromeRecentHexBytes(),
             trackingStatus = trackingStatus,
+            laneCountMode = laneCountMode,
             stripAngleDeg = locked?.cutoutQuad?.angleDegrees ?: 0f,
             stripPitchPx = locked?.pitchUprightPx ?: 0f,
             perspectiveC = locked?.perspectiveC ?: 0f,
@@ -1077,6 +1159,7 @@ class OpticalReceiverPipeline(
             AdaptiveBrightnessTelemetry(enabled = false)
         }
         return OpticalDebugTelemetry(
+            laneCountMode = laneCountMode,
             aggregateBrightness = lastAggregateBrightness,
             discoveryLowLevel = discoveryDecoder.lowLevel,
             discoveryHighLevel = discoveryDecoder.highLevel,

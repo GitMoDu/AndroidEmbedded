@@ -1,6 +1,7 @@
 package com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.ui
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.os.Build
 import android.view.Gravity
@@ -19,8 +20,10 @@ import com.dogecoding.android_embedded.inertia.components.smoke_signals.ScannerN
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.camera.CameraConfig
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.camera.CameraTelemetry
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.protocol.DiscoveryStage
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.protocol.ReceiverPipelineState
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.BitOrderMode
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.DetectedBitDirection
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.LaneCountMode
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.TrackingStatus
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -79,9 +82,25 @@ internal class OpticalScannerHudRenderer(
         val ctx = binding.root.context
         renderDebugHud(state)
         renderStatusAndTelemetry(ctx, state)
-        renderScanPrompt(ctx, state, captureCardVisible)
+        renderScanPromptAndStreamProgress(ctx, state, captureCardVisible)
         renderOnScreenShutterBar(ctx, state.camera, state)
         renderLaneIndicatorStrip(ctx, state)
+    }
+
+    fun pulseStreamStarted() {
+        if (destroyed) return
+        val card = binding.cardStreamProgress
+        card.animate().cancel()
+        card.scaleX = 0.96f
+        card.scaleY = 0.96f
+        card.alpha = 0.72f
+        card.animate()
+            .scaleX(1f)
+            .scaleY(1f)
+            .alpha(1f)
+            .setDuration(200L)
+            .setInterpolator(DecelerateInterpolator())
+            .start()
     }
 
     fun showSlideNotification(event: ScannerNotificationEvent) {
@@ -141,6 +160,7 @@ internal class OpticalScannerHudRenderer(
         notifDismissJob?.cancel()
         notifDismissJob = null
         binding.cardSlideNotification.animate().cancel()
+        binding.cardStreamProgress.animate().cancel()
         slotCells.clear()
     }
 
@@ -201,10 +221,11 @@ internal class OpticalScannerHudRenderer(
         }
         binding.tvDebugTrackAdapt.text = String.format(
             Locale.US,
-            "DSC:%s(%d) | TRK:%s | %s | %s",
+            "DSC:%s(%d) | TRK:%s[%s] | %s | %s",
             dbg.discoveryStage.label,
             (dbg.aggregateBrightness * 255f).toInt(),
             trackDesc,
+            state.laneCountMode.shortLabel,
             adaptDesc,
             expHud,
         )
@@ -245,18 +266,19 @@ internal class OpticalScannerHudRenderer(
         val pipeline = state.pipeline
         val camera = state.camera
 
-        val (statusLabel, statusColorRes) = when (pipeline.status) {
-            ReceiverStatus.ARMED -> "SCANNING" to R.color.optical_scanner_accent_cyan
-            ReceiverStatus.SIGNAL_DETECTED -> when (pipeline.discoveryStage) {
-                DiscoveryStage.TRAINING -> "TRAIN" to R.color.optical_scanner_accent_amber
-                DiscoveryStage.READING_DESCRIPTOR -> "DESC" to R.color.optical_scanner_accent_amber
-                DiscoveryStage.PAYLOAD_GUARD -> "GUARD" to R.color.optical_scanner_accent_amber
-                else -> "LOCK" to R.color.optical_scanner_accent_amber
+        val (statusLabel, statusColorRes) = when {
+            pipeline.status == ReceiverStatus.DISARMED -> "PAUSED" to R.color.optical_scanner_text_muted
+            pipeline.status == ReceiverStatus.ERROR -> "RETRY" to R.color.optical_scanner_accent_coral
+            pipeline.discoveryStage == DiscoveryStage.TRAINING -> "SYNC" to R.color.optical_scanner_accent_amber
+            pipeline.discoveryStage == DiscoveryStage.READING_DESCRIPTOR -> "PROFILE" to R.color.optical_scanner_accent_amber
+            pipeline.discoveryStage == DiscoveryStage.PAYLOAD_GUARD -> "STREAM" to R.color.optical_scanner_accent_green
+            pipeline.discoveryStage == DiscoveryStage.PAYLOAD_MONOCHROME ||
+                pipeline.discoveryStage == DiscoveryStage.PAYLOAD_PARALLEL -> {
+                val tag = pipeline.activeProfile?.label?.let { "RX $it" } ?: "RX"
+                tag to R.color.optical_scanner_accent_green
             }
-            ReceiverStatus.RECEIVING -> (pipeline.activeProfile?.label ?: "RX") to R.color.optical_scanner_accent_amber
-            ReceiverStatus.CAPTURED -> "SCANNING" to R.color.optical_scanner_accent_green
-            ReceiverStatus.DISARMED -> "PAUSED" to R.color.optical_scanner_text_muted
-            ReceiverStatus.ERROR -> "RETRY" to R.color.optical_scanner_accent_coral
+            pipeline.status == ReceiverStatus.CAPTURED -> "SCANNING" to R.color.optical_scanner_accent_green
+            else -> "SCANNING" to R.color.optical_scanner_accent_cyan
         }
         if (binding.tvStatusBadge.text != statusLabel) {
             binding.tvStatusBadge.text = statusLabel
@@ -266,11 +288,26 @@ internal class OpticalScannerHudRenderer(
             binding.tvStatusBadge.setTextColor(statusColor)
         }
 
+        val topStrokeColorRes = when {
+            pipeline.status == ReceiverStatus.DISARMED -> R.color.optical_scanner_stroke_subtle
+            pipeline.isValidStreamActive -> R.color.optical_scanner_accent_green
+            pipeline.discoveryStage == DiscoveryStage.TRAINING ||
+                pipeline.discoveryStage == DiscoveryStage.READING_DESCRIPTOR -> R.color.optical_scanner_accent_amber
+            else -> R.color.optical_scanner_stroke_subtle
+        }
+        val topStrokeColor = ContextCompat.getColor(ctx, topStrokeColorRes)
+        if (binding.cardTopHud.strokeColorStateList?.defaultColor != topStrokeColor) {
+            binding.cardTopHud.setStrokeColor(ColorStateList.valueOf(topStrokeColor))
+        }
+
         val fpsText = String.format(Locale.US, "%.1f fps", camera.measuredFps)
         val telemetryText = buildString {
             append("$fpsText (${camera.analysisResolution})")
             if (camera.manualExposureActive && camera.currentExposureTimeNs > 0L) {
                 append(String.format(Locale.US, " • %.2fms", camera.currentExposureTimeNs / 1_000_000.0))
+            }
+            if (state.laneCountMode != LaneCountMode.AUTO) {
+                append(" • ${state.laneCountMode.shortLabel}")
             }
             pipeline.activeProfile?.let { profile ->
                 append(" • ${profile.label}")
@@ -278,12 +315,14 @@ internal class OpticalScannerHudRenderer(
             pipeline.activeDirection?.let { dir ->
                 append(" • ${dir.label}")
             }
-            if (pipeline.status == ReceiverStatus.RECEIVING) {
+            if (pipeline.isValidStreamActive) {
                 val expected = pipeline.expectedBytesInBurst
                 if (expected != null && expected > 0) {
                     append(" • ${pipeline.bytesReceivedInBurst}/$expected B")
-                } else {
-                    append(" • ${pipeline.bytesReceivedInBurst} B")
+                } else if (pipeline.symbolsReceivedInBurst > 0) {
+                    val isMono = pipeline.discoveryStage == DiscoveryStage.PAYLOAD_MONOCHROME
+                    val byteText = formatByteProgress(pipeline.bytesReceivedInBurst, pipeline.symbolsReceivedInBurst, isMono)
+                    append(" • $byteText B")
                 }
             }
         }
@@ -291,34 +330,36 @@ internal class OpticalScannerHudRenderer(
             binding.tvTelemetryLine.text = telemetryText
         }
 
-        when (pipeline.status) {
-            ReceiverStatus.SIGNAL_DETECTED -> {
-                binding.progressBurst.visibility = View.VISIBLE
-                binding.progressBurst.isIndeterminate = true
-            }
-            ReceiverStatus.RECEIVING -> {
-                binding.progressBurst.visibility = View.VISIBLE
-                val expected = pipeline.expectedBytesInBurst
-                if (expected != null && expected > 0) {
-                    binding.progressBurst.isIndeterminate = false
-                    binding.progressBurst.max = expected
-                    binding.progressBurst.progress = pipeline.bytesReceivedInBurst.coerceIn(0, expected)
-                } else {
-                    binding.progressBurst.isIndeterminate = true
-                }
-            }
-            else -> {
-                binding.progressBurst.visibility = View.GONE
-            }
+        // Stream progress is rendered in the dedicated live card below the top HUD.
+        if (binding.progressBurst.visibility != View.GONE) {
+            binding.progressBurst.visibility = View.GONE
         }
     }
 
-    private fun renderScanPrompt(
+    private fun renderScanPromptAndStreamProgress(
         ctx: Context,
         state: OpticalScannerUiState,
         captureCardVisible: Boolean,
     ) {
         val pipeline = state.pipeline
+        val showStreamCard = pipeline.status != ReceiverStatus.DISARMED &&
+            pipeline.discoveryStage != DiscoveryStage.SEEK_DISCOVERY
+
+        if (showStreamCard) {
+            if (binding.tvScanPrompt.visibility != View.GONE) {
+                binding.tvScanPrompt.visibility = View.GONE
+            }
+            if (binding.cardStreamProgress.visibility != View.VISIBLE) {
+                binding.cardStreamProgress.visibility = View.VISIBLE
+            }
+            renderStreamProgressCard(ctx, pipeline)
+            return
+        }
+
+        if (binding.cardStreamProgress.visibility != View.GONE) {
+            binding.cardStreamProgress.visibility = View.GONE
+        }
+
         val (promptVisible, promptText, promptColorRes) = when (pipeline.status) {
             ReceiverStatus.ARMED,
             ReceiverStatus.CAPTURED,
@@ -330,51 +371,33 @@ internal class OpticalScannerHudRenderer(
                     captureCardVisible ->
                         "Scanning — point at next ${config.targetLabelShort} to read"
                     pipeline.trackingStatus == TrackingStatus.LOCKED && pipeline.activeProfile == null ->
-                        "LEDs detected — waiting for discovery..."
+                        "LEDs locked — waiting for stream..."
                     pipeline.trackingStatus == TrackingStatus.LOCKED ->
-                        "${pipeline.activeProfile?.label ?: "Strip"} locked — listening for signal"
-                    pipeline.trackingStatus == TrackingStatus.SEARCHING ->
-                        "Point at ${config.targetLabel} — scanning automatically"
+                        "${pipeline.activeProfile?.label ?: "Strip"} locked — waiting for stream"
+                    pipeline.trackingStatus == TrackingStatus.SEARCHING -> {
+                        val modeSuffix = if (state.laneCountMode != LaneCountMode.AUTO) {
+                            " (${state.laneCountMode.displayName})"
+                        } else {
+                            ""
+                        }
+                        "Point at ${config.targetLabel}$modeSuffix — scanning automatically"
+                    }
                     else ->
                         "Scanning (${state.bitOrderMode.displayName}) — waiting for signal"
                 },
                 if (pipeline.trackingStatus == TrackingStatus.LOCKED) {
-                    R.color.optical_scanner_accent_green
+                    R.color.optical_scanner_accent_cyan
                 } else {
                     R.color.optical_scanner_text_primary
                 },
             )
-            ReceiverStatus.SIGNAL_DETECTED -> Triple(
+            ReceiverStatus.SIGNAL_DETECTED,
+            ReceiverStatus.RECEIVING,
+            -> Triple(
                 true,
-                when (pipeline.discoveryStage) {
-                    DiscoveryStage.TRAINING -> "Discovery sync — locking version..."
-                    DiscoveryStage.READING_DESCRIPTOR -> "Reading discovery profile..."
-                    DiscoveryStage.PAYLOAD_GUARD -> {
-                        val profileName = pipeline.activeProfile?.displayName ?: "payload"
-                        "Discovery OK ($profileName) — 100 ms handover..."
-                    }
-                    DiscoveryStage.PAYLOAD_MONOCHROME -> "Receiving 1-lane 4B/5B payload..."
-                    DiscoveryStage.PAYLOAD_PARALLEL -> {
-                        val profileName = pipeline.activeProfile?.label ?: "multi-lane"
-                        "Receiving $profileName 4B/5B payload..."
-                    }
-                    DiscoveryStage.SEEK_DISCOVERY -> "Optical signal detected — locking discovery..."
-                },
+                "Optical signal detected — syncing...",
                 R.color.optical_scanner_accent_amber,
             )
-            ReceiverStatus.RECEIVING -> {
-                val expected = pipeline.expectedBytesInBurst
-                val modePrefix = pipeline.activeProfile?.let { "${it.label} 4B/5B" } ?: "Optical"
-                Triple(
-                    true,
-                    if (expected != null && expected > 0) {
-                        "$modePrefix — receiving ${pipeline.bytesReceivedInBurst}/$expected bytes..."
-                    } else {
-                        "$modePrefix — receiving optical packet..."
-                    },
-                    R.color.optical_scanner_accent_amber,
-                )
-            }
             ReceiverStatus.ERROR -> Triple(
                 true,
                 pipeline.lastError ?: "Packet interrupted — listening for retry",
@@ -396,6 +419,190 @@ internal class OpticalScannerHudRenderer(
             }
         }
     }
+
+    private fun renderStreamProgressCard(
+        ctx: Context,
+        pipeline: ReceiverPipelineState,
+    ) {
+        val stage = pipeline.discoveryStage
+        val validStream = pipeline.isValidStreamActive
+        val greenColor = ContextCompat.getColor(ctx, R.color.optical_scanner_accent_green)
+        val amberColor = ContextCompat.getColor(ctx, R.color.optical_scanner_accent_amber)
+        val mutedColor = ContextCompat.getColor(ctx, R.color.optical_scanner_text_muted)
+
+        val accentColor = if (validStream) greenColor else amberColor
+        val cardBg = if (validStream) 0xE80A2016.toInt() else 0xE61C160B.toInt()
+
+        if (binding.cardStreamProgress.strokeColorStateList?.defaultColor != accentColor) {
+            binding.cardStreamProgress.setStrokeColor(ColorStateList.valueOf(accentColor))
+        }
+        binding.cardStreamProgress.setCardBackgroundColor(cardBg)
+        binding.viewStreamDot.backgroundTintList = ColorStateList.valueOf(accentColor)
+        binding.viewStreamDot.alpha = when (stage) {
+            DiscoveryStage.PAYLOAD_MONOCHROME,
+            DiscoveryStage.PAYLOAD_PARALLEL,
+            -> if (pipeline.symbolCellProgress % 2 == 0) 1.0f else 0.42f
+            else -> 1.0f
+        }
+
+        val profileName = pipeline.activeProfile?.displayName ?: pipeline.activeProfile?.label ?: "Optical"
+        val dirSuffix = pipeline.activeDirection?.let { " · ${it.label}" } ?: ""
+        val titleText = when (stage) {
+            DiscoveryStage.TRAINING -> "Syncing Discovery..."
+            DiscoveryStage.READING_DESCRIPTOR -> "Validating Profile..."
+            DiscoveryStage.PAYLOAD_GUARD -> "STREAM STARTED · $profileName"
+            DiscoveryStage.PAYLOAD_MONOCHROME,
+            DiscoveryStage.PAYLOAD_PARALLEL,
+            -> "RECEIVING · $profileName$dirSuffix"
+            DiscoveryStage.SEEK_DISCOVERY -> ""
+        }
+        if (binding.tvStreamTitle.text != titleText) {
+            binding.tvStreamTitle.text = titleText
+        }
+        if (binding.tvStreamTitle.currentTextColor != accentColor) {
+            binding.tvStreamTitle.setTextColor(accentColor)
+        }
+
+        val isMono = stage == DiscoveryStage.PAYLOAD_MONOCHROME
+        val elapsedSec = pipeline.streamElapsedMs / 1000.0
+        val elapsedStr = String.format(Locale.US, "%.1fs", elapsedSec)
+        val expected = pipeline.expectedBytesInBurst
+        val metricsText = when (stage) {
+            DiscoveryStage.TRAINING -> "SYNC"
+            DiscoveryStage.READING_DESCRIPTOR ->
+                "${pipeline.symbolCellProgress.coerceIn(0, 5)}/5 bits"
+            DiscoveryStage.PAYLOAD_GUARD ->
+                "${(pipeline.discoveryStepProgress.coerceIn(0f, 1f) * 100f).toInt()}%"
+            DiscoveryStage.PAYLOAD_MONOCHROME,
+            DiscoveryStage.PAYLOAD_PARALLEL,
+            -> {
+                if (expected != null && expected > 0) {
+                    "${pipeline.bytesReceivedInBurst}/$expected B • $elapsedStr"
+                } else {
+                    val byteStr = formatByteProgress(
+                        bytes = pipeline.bytesReceivedInBurst,
+                        symbols = pipeline.symbolsReceivedInBurst,
+                        showHalfByte = isMono,
+                    )
+                    "$byteStr B • $elapsedStr"
+                }
+            }
+            DiscoveryStage.SEEK_DISCOVERY -> ""
+        }
+        if (binding.tvStreamMetrics.text != metricsText) {
+            binding.tvStreamMetrics.text = metricsText
+        }
+
+        val detailText = when (stage) {
+            DiscoveryStage.TRAINING -> "Hold steady"
+            DiscoveryStage.READING_DESCRIPTOR -> "Checking header"
+            DiscoveryStage.PAYLOAD_GUARD -> "Handover • hold steady"
+            DiscoveryStage.PAYLOAD_MONOCHROME,
+            DiscoveryStage.PAYLOAD_PARALLEL,
+            -> {
+                val syms = pipeline.symbolsReceivedInBurst
+                val cell = pipeline.symbolCellProgress.coerceIn(0, 5)
+                if (pipeline.streamElapsedMs >= 750L && pipeline.bytesReceivedInBurst > 0) {
+                    val rate = pipeline.bytesReceivedInBurst * 1000.0 / pipeline.streamElapsedMs.toDouble()
+                    String.format(Locale.US, "%d sym · %.1f B/s", syms, rate)
+                } else {
+                    "$syms sym · bit $cell/5"
+                }
+            }
+            DiscoveryStage.SEEK_DISCOVERY -> ""
+        }
+        if (binding.tvStreamDetail.text != detailText) {
+            binding.tvStreamDetail.text = detailText
+        }
+
+        // 4-step pipeline indicator: SYNC -> PROFILE -> LOCK -> DATA
+        val activeStepIndex = when (stage) {
+            DiscoveryStage.TRAINING -> 0
+            DiscoveryStage.READING_DESCRIPTOR -> 1
+            DiscoveryStage.PAYLOAD_GUARD -> 2
+            DiscoveryStage.PAYLOAD_MONOCHROME,
+            DiscoveryStage.PAYLOAD_PARALLEL,
+            -> 3
+            DiscoveryStage.SEEK_DISCOVERY -> -1
+        }
+        styleStageStep(binding.tvStageSync, stepIndex = 0, activeIndex = activeStepIndex, accentColor, greenColor, mutedColor)
+        styleStageStep(binding.tvStageProfile, stepIndex = 1, activeIndex = activeStepIndex, accentColor, greenColor, mutedColor)
+        styleStageStep(binding.tvStageLock, stepIndex = 2, activeIndex = activeStepIndex, accentColor, greenColor, mutedColor)
+        styleStageStep(binding.tvStageData, stepIndex = 3, activeIndex = activeStepIndex, accentColor, greenColor, mutedColor)
+
+        val tintList = ColorStateList.valueOf(accentColor)
+        binding.progressStream.progressTintList = tintList
+        binding.progressStream.indeterminateTintList = tintList
+
+        when (stage) {
+            DiscoveryStage.TRAINING -> {
+                if (binding.progressStream.isIndeterminate) {
+                    binding.progressStream.isIndeterminate = false
+                }
+                binding.progressStream.max = 100
+                binding.progressStream.progress = (12 + (pipeline.discoveryStepProgress.coerceIn(0f, 1f) * 18f).toInt())
+                    .coerceIn(12, 30)
+            }
+            DiscoveryStage.READING_DESCRIPTOR -> {
+                if (binding.progressStream.isIndeterminate) {
+                    binding.progressStream.isIndeterminate = false
+                }
+                binding.progressStream.max = 100
+                binding.progressStream.progress = (30 + (pipeline.discoveryStepProgress.coerceIn(0f, 1f) * 40f).toInt())
+                    .coerceIn(30, 70)
+            }
+            DiscoveryStage.PAYLOAD_GUARD -> {
+                if (binding.progressStream.isIndeterminate) {
+                    binding.progressStream.isIndeterminate = false
+                }
+                binding.progressStream.max = 100
+                binding.progressStream.progress = (70 + (pipeline.discoveryStepProgress.coerceIn(0f, 1f) * 30f).toInt())
+                    .coerceIn(70, 100)
+            }
+            DiscoveryStage.PAYLOAD_MONOCHROME,
+            DiscoveryStage.PAYLOAD_PARALLEL,
+            -> {
+                if (expected != null && expected > 0) {
+                    if (binding.progressStream.isIndeterminate) {
+                        binding.progressStream.isIndeterminate = false
+                    }
+                    binding.progressStream.max = expected
+                    binding.progressStream.progress = pipeline.bytesReceivedInBurst.coerceIn(0, expected)
+                } else {
+                    if (!binding.progressStream.isIndeterminate) {
+                        binding.progressStream.isIndeterminate = true
+                    }
+                }
+            }
+            DiscoveryStage.SEEK_DISCOVERY -> Unit
+        }
+    }
+
+    private fun styleStageStep(
+        view: TextView,
+        stepIndex: Int,
+        activeIndex: Int,
+        accentColor: Int,
+        doneColor: Int,
+        mutedColor: Int,
+    ) {
+        val targetColor = when {
+            stepIndex < activeIndex -> doneColor
+            stepIndex == activeIndex -> accentColor
+            else -> mutedColor
+        }
+        if (view.currentTextColor != targetColor) {
+            view.setTextColor(targetColor)
+        }
+        view.alpha = when {
+            stepIndex == activeIndex -> 1.0f
+            stepIndex < activeIndex -> 0.85f
+            else -> 0.45f
+        }
+    }
+
+    private fun formatByteProgress(bytes: Int, symbols: Int, showHalfByte: Boolean): String =
+        if (showHalfByte && symbols % 2 == 1) "$bytes.5" else "$bytes"
 
     private fun renderOnScreenShutterBar(
         ctx: Context,

@@ -10,6 +10,8 @@ import android.util.AttributeSet
 import android.view.View
 import androidx.annotation.ColorInt
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.ReceiverStatus
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.protocol.DiscoveryProtocol
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.protocol.DiscoveryStage
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.protocol.OpticalProfile
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.BitOrderMode
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.BlobRegion
@@ -86,6 +88,14 @@ class BlobOverlayView @JvmOverloads constructor(
         setShadowLayer(2f * density, 0f, 1f, Color.BLACK)
     }
 
+    private val progressTrackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.argb(140, 11, 14, 17)
+    }
+    private val progressFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+
     private var regions: List<BlobRegion> = emptyList()
     private var snapshot: FrameBlobSnapshot? = null
     private var status: ReceiverStatus = ReceiverStatus.ARMED
@@ -95,6 +105,11 @@ class BlobOverlayView @JvmOverloads constructor(
     private var trackingStatus: TrackingStatus = TrackingStatus.SEARCHING
     private var activeProfile: OpticalProfile? = null
     private var debugMode: Boolean = false
+    private var discoveryStage: DiscoveryStage = DiscoveryStage.SEEK_DISCOVERY
+    private var bytesReceivedInBurst: Int = 0
+    private var symbolsReceivedInBurst: Int = 0
+    private var discoveryStepProgress: Float = 0f
+    private var symbolCellProgress: Int = 0
 
     fun setPalette(newPalette: Palette) {
         palette = newPalette
@@ -111,6 +126,11 @@ class BlobOverlayView @JvmOverloads constructor(
         newTrackingStatus: TrackingStatus = TrackingStatus.SEARCHING,
         newActiveProfile: OpticalProfile? = null,
         newDebugMode: Boolean = false,
+        newDiscoveryStage: DiscoveryStage = DiscoveryStage.SEEK_DISCOVERY,
+        newBytesReceived: Int = 0,
+        newSymbolsReceived: Int = 0,
+        newDiscoveryStepProgress: Float = 0f,
+        newSymbolCellProgress: Int = 0,
     ) {
         regions = newRegions
         snapshot = newSnapshot
@@ -121,6 +141,11 @@ class BlobOverlayView @JvmOverloads constructor(
         trackingStatus = newTrackingStatus
         activeProfile = newActiveProfile
         debugMode = newDebugMode
+        discoveryStage = newDiscoveryStage
+        bytesReceivedInBurst = newBytesReceived
+        symbolsReceivedInBurst = newSymbolsReceived
+        discoveryStepProgress = newDiscoveryStepProgress
+        symbolCellProgress = newSymbolCellProgress
         invalidate()
     }
 
@@ -351,17 +376,26 @@ class BlobOverlayView @JvmOverloads constructor(
         }
     }
 
+    private fun isValidStreamActive(): Boolean =
+        discoveryStage == DiscoveryStage.PAYLOAD_GUARD ||
+            discoveryStage == DiscoveryStage.PAYLOAD_MONOCHROME ||
+            discoveryStage == DiscoveryStage.PAYLOAD_PARALLEL
+
     private fun drawTrackedCutoutQuad(
         canvas: Canvas,
         quad: StripCutoutQuad,
         w: Float,
         h: Float,
     ) {
-        val color = when (status) {
-            ReceiverStatus.CAPTURED -> palette.activeColor
-            ReceiverStatus.SIGNAL_DETECTED, ReceiverStatus.RECEIVING -> palette.receivingColor
-            ReceiverStatus.ERROR -> palette.errorColor
-            else -> palette.activeColor
+        val streamActive = isValidStreamActive()
+        val color = when {
+            status == ReceiverStatus.ERROR -> palette.errorColor
+            streamActive || status == ReceiverStatus.CAPTURED -> palette.activeColor
+            discoveryStage == DiscoveryStage.TRAINING ||
+                discoveryStage == DiscoveryStage.READING_DESCRIPTOR ||
+                status == ReceiverStatus.SIGNAL_DETECTED ||
+                status == ReceiverStatus.RECEIVING -> palette.receivingColor
+            else -> palette.armedColor
         }
 
         val x0 = quad.p0.x * w
@@ -380,22 +414,107 @@ class BlobOverlayView @JvmOverloads constructor(
         cutoutPath.lineTo(x3, y3)
         cutoutPath.close()
 
-        cutoutFillPaint.color = Color.argb(24, Color.red(color), Color.green(color), Color.blue(color))
+        val fillAlpha = if (streamActive) 42 else 22
+        cutoutFillPaint.color = Color.argb(fillAlpha, Color.red(color), Color.green(color), Color.blue(color))
         canvas.drawPath(cutoutPath, cutoutFillPaint)
 
         cutoutStrokePaint.color = color
+        cutoutStrokePaint.strokeWidth = if (streamActive) 3.2f * density else 2.4f * density
         canvas.drawPath(cutoutPath, cutoutStrokePaint)
 
-        val tagX = min(min(x0, x1), min(x2, x3)).coerceIn(12f * density, w - 120f * density)
-        val tagY = (min(min(y0, y1), min(y2, y3)) - 6f * density).coerceAtLeast(trackTagPaint.textSize + 4f)
+        val quadMinX = min(min(x0, x1), min(x2, x3))
+        val quadMaxX = max(max(x0, x1), max(x2, x3))
+        val quadMinY = min(min(y0, y1), min(y2, y3))
+        val hasProgressBar = discoveryStage != DiscoveryStage.SEEK_DISCOVERY
+        val barHeight = 4f * density
+        val barGap = 4f * density
+        val barTop = (quadMinY - barGap - barHeight).coerceAtLeast(trackTagPaint.textSize + 8f * density)
+
+        val tagX = quadMinX.coerceIn(12f * density, (w - 150f * density).coerceAtLeast(12f * density))
+        val tagY = if (hasProgressBar) {
+            (barTop - 4f * density).coerceAtLeast(trackTagPaint.textSize + 4f)
+        } else {
+            (quadMinY - 6f * density).coerceAtLeast(trackTagPaint.textSize + 4f)
+        }
         trackTagPaint.color = color
         val profile = activeProfile
-        val tag = if (profile != null) {
-            String.format(Locale.US, "%s LOCK %.0f°", profile.label.uppercase(Locale.US), quad.angleDegrees)
-        } else {
-            String.format(Locale.US, "SCANNING %.0f°", quad.angleDegrees)
+        val tag = when (discoveryStage) {
+            DiscoveryStage.TRAINING -> "SYNCING..."
+            DiscoveryStage.READING_DESCRIPTOR ->
+                String.format(Locale.US, "PROFILE %d/5", symbolCellProgress.coerceIn(0, DiscoveryProtocol.PROFILE_CELLS))
+            DiscoveryStage.PAYLOAD_GUARD ->
+                String.format(Locale.US, "STREAM • %s", (profile?.label ?: "LOCK").uppercase(Locale.US))
+            DiscoveryStage.PAYLOAD_MONOCHROME -> {
+                val label = (profile?.label ?: "1L").uppercase(Locale.US)
+                if (symbolsReceivedInBurst > 0) {
+                    val halfSuffix = if (symbolsReceivedInBurst % 2 == 1) ".5" else ""
+                    String.format(Locale.US, "RX %s • %d%s B", label, bytesReceivedInBurst, halfSuffix)
+                } else {
+                    String.format(Locale.US, "RX %s • bit %d/5", label, symbolCellProgress.coerceIn(0, 5))
+                }
+            }
+            DiscoveryStage.PAYLOAD_PARALLEL -> {
+                val label = (profile?.label ?: "N-L").uppercase(Locale.US)
+                if (bytesReceivedInBurst > 0) {
+                    String.format(Locale.US, "RX %s • %d B", label, bytesReceivedInBurst)
+                } else {
+                    String.format(Locale.US, "RX %s • bit %d/5", label, symbolCellProgress.coerceIn(0, 5))
+                }
+            }
+            DiscoveryStage.SEEK_DISCOVERY -> if (profile != null) {
+                String.format(Locale.US, "%s READY %.0f°", profile.label.uppercase(Locale.US), quad.angleDegrees)
+            } else {
+                String.format(Locale.US, "LOCKED %.0f°", quad.angleDegrees)
+            }
         }
         canvas.drawText(tag, tagX, tagY, trackTagPaint)
+
+        if (hasProgressBar) {
+            val barWidth = (quadMaxX - quadMinX).coerceAtLeast(72f * density)
+            val barLeft = quadMinX.coerceIn(12f * density, (w - barWidth - 12f * density).coerceAtLeast(12f * density))
+            val barRight = (barLeft + barWidth).coerceAtMost(w - 12f * density)
+            val actualWidth = (barRight - barLeft).coerceAtLeast(24f * density)
+            val radius = barHeight * 0.5f
+
+            if (discoveryStage == DiscoveryStage.PAYLOAD_MONOCHROME ||
+                discoveryStage == DiscoveryStage.PAYLOAD_PARALLEL
+            ) {
+                // Draw 5 crisp per-cell segments ticking every 50 ms so user sees live symbol rhythm on-target.
+                val cells = DiscoveryProtocol.CELLS_PER_GROUP
+                val segGap = 2.5f * density
+                val segWidth = ((actualWidth - segGap * (cells - 1)) / cells).coerceAtLeast(4f * density)
+                val filledCells = symbolCellProgress.coerceIn(0, cells)
+                for (i in 0 until cells) {
+                    val sx = barLeft + i * (segWidth + segGap)
+                    val isLit = i < filledCells || (filledCells == 0 && symbolsReceivedInBurst > 0)
+                    progressFillPaint.color = if (isLit) {
+                        color
+                    } else {
+                        Color.argb(90, Color.red(color), Color.green(color), Color.blue(color))
+                    }
+                    canvas.drawRoundRect(sx, barTop, sx + segWidth, barTop + barHeight, radius, radius, progressFillPaint)
+                }
+            } else {
+                // Deterministic discovery/handover fill bar (0..100%)
+                val overallFraction = when (discoveryStage) {
+                    DiscoveryStage.TRAINING -> 0.15f + 0.15f * discoveryStepProgress.coerceIn(0f, 1f)
+                    DiscoveryStage.READING_DESCRIPTOR -> 0.30f + 0.40f * discoveryStepProgress.coerceIn(0f, 1f)
+                    DiscoveryStage.PAYLOAD_GUARD -> 0.70f + 0.30f * discoveryStepProgress.coerceIn(0f, 1f)
+                    else -> 0f
+                }.coerceIn(0.05f, 1f)
+                canvas.drawRoundRect(barLeft, barTop, barLeft + actualWidth, barTop + barHeight, radius, radius, progressTrackPaint)
+                progressFillPaint.color = color
+                canvas.drawRoundRect(
+                    barLeft,
+                    barTop,
+                    barLeft + actualWidth * overallFraction,
+                    barTop + barHeight,
+                    radius,
+                    radius,
+                    progressFillPaint,
+                )
+            }
+        }
     }
 
     private fun drawCornerBrackets(
@@ -405,12 +524,12 @@ class BlobOverlayView @JvmOverloads constructor(
         right: Float,
         bottom: Float,
     ) {
-        val frameColor = when (status) {
-            ReceiverStatus.ARMED -> palette.armedColor
-            ReceiverStatus.SIGNAL_DETECTED, ReceiverStatus.RECEIVING -> palette.receivingColor
-            ReceiverStatus.CAPTURED -> palette.activeColor
-            ReceiverStatus.ERROR -> palette.errorColor
-            ReceiverStatus.DISARMED -> palette.mutedColor
+        val frameColor = when {
+            status == ReceiverStatus.DISARMED -> palette.mutedColor
+            status == ReceiverStatus.ERROR -> palette.errorColor
+            isValidStreamActive() || status == ReceiverStatus.CAPTURED -> palette.activeColor
+            status == ReceiverStatus.SIGNAL_DETECTED || status == ReceiverStatus.RECEIVING -> palette.receivingColor
+            else -> palette.armedColor
         }
         bracketPaint.color = frameColor
         val arm = min(28f * density, min(right - left, bottom - top) * 0.35f)

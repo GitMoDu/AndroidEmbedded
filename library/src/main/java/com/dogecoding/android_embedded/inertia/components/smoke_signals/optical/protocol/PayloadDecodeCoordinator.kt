@@ -35,6 +35,8 @@ internal class PayloadDecodeCoordinator(
         private set
     var monochromeExpectedBytes: Int? = null
         private set
+    var monochromeSymbolsReceived: Int = 0
+        private set
     private var monoByteTicks: Long = 0L
     private var monoPendingHighNibble: Int = -1
     private var monoLastError: String? = null
@@ -45,6 +47,7 @@ internal class PayloadDecodeCoordinator(
         monoStatus = ReceiverStatus.ARMED
         monochromeBytesReceived = 0
         monochromeExpectedBytes = null
+        monochromeSymbolsReceived = 0
         monoPendingHighNibble = -1
         monoLastError = null
         if (clearRecent) {
@@ -84,12 +87,32 @@ internal class PayloadDecodeCoordinator(
 
     fun reversedLaneSnapshot(): LaneDebugSnapshot = reversedLane.toSnapshot()
 
+    fun symbolsReceivedInBurst(
+        stage: DiscoveryStage,
+        bitOrderMode: BitOrderMode,
+        activeProfile: OpticalProfile?,
+    ): Int = when (stage) {
+        DiscoveryStage.PAYLOAD_MONOCHROME -> monochromeSymbolsReceived
+        DiscoveryStage.PAYLOAD_PARALLEL -> {
+            val streamCount = activeProfile?.streamCount ?: 1
+            val singleRegion = activeProfile?.laneCount == 1
+            val primaryLane = if (singleRegion) {
+                forwardLane
+            } else {
+                CandidateDirectionFramer.selectPrimaryLane(bitOrderMode, forwardLane, reversedLane)
+            }
+            (primaryLane.groupsDecoded * streamCount.toLong()).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        }
+        else -> 0
+    }
+
     fun onMonochromeSymbol(
         symbol: Int,
         discoveryBrightness: Float,
         onAbort: (reason: String, kind: ScannerEventKind, title: String) -> Unit,
     ): CapturedOpticalPacket? {
         if (symbol in 0..15) {
+            monochromeSymbolsReceived++
             if (monoPendingHighNibble < 0) {
                 monoPendingHighNibble = symbol
             } else {

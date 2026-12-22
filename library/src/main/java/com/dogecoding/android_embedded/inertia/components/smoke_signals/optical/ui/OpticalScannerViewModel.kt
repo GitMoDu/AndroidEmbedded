@@ -15,6 +15,8 @@ import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.protocol.ReceiverPipelineState
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.BitOrderMode
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.BlobLayoutPreset
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.BlobRole
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.LaneCountMode
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.OpticalStripTracker
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.RoiBlobSampler
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,6 +33,7 @@ data class OpticalScannerUiState(
     val pipeline: ReceiverPipelineState = ReceiverPipelineState(),
     val camera: CameraTelemetry = CameraTelemetry(),
     val selectedLayoutPreset: BlobLayoutPreset = BlobLayoutPreset.HORIZONTAL_STRIP,
+    val laneCountMode: LaneCountMode = LaneCountMode.AUTO,
     val bitOrderMode: BitOrderMode = BitOrderMode.AUTO,
     val autoTrackingEnabled: Boolean = true,
     val dampenedManualCapture: Boolean = true,
@@ -40,6 +43,7 @@ data class OpticalScannerUiState(
     val rotationLocked: Boolean = true,
     val debugMode: Boolean = false,
     val lastHandledCaptureSeq: Long = 0L,
+    val lastHandledStreamSessionId: Long = 0L,
 )
 
 /**
@@ -75,6 +79,7 @@ open class OpticalScannerViewModel : ViewModel() {
 
     private data class ControlPrefs(
         val selectedLayoutPreset: BlobLayoutPreset = BlobLayoutPreset.HORIZONTAL_STRIP,
+        val laneCountMode: LaneCountMode = LaneCountMode.AUTO,
         val bitOrderMode: BitOrderMode = BitOrderMode.AUTO,
         val autoTrackingEnabled: Boolean = true,
         val dampenedManualCapture: Boolean = true,
@@ -85,6 +90,7 @@ open class OpticalScannerViewModel : ViewModel() {
         val rotationLocked: Boolean = true,
         val debugMode: Boolean = false,
         val lastHandledCaptureSeq: Long = 0L,
+        val lastHandledStreamSessionId: Long = 0L,
     )
 
     private val controlPrefs = MutableStateFlow(ControlPrefs())
@@ -107,6 +113,7 @@ open class OpticalScannerViewModel : ViewModel() {
             pipeline = pipelineState,
             camera = cameraTelemetry,
             selectedLayoutPreset = prefs.selectedLayoutPreset,
+            laneCountMode = prefs.laneCountMode,
             bitOrderMode = prefs.bitOrderMode,
             autoTrackingEnabled = prefs.autoTrackingEnabled,
             dampenedManualCapture = prefs.dampenedManualCapture,
@@ -116,6 +123,7 @@ open class OpticalScannerViewModel : ViewModel() {
             rotationLocked = prefs.rotationLocked,
             debugMode = prefs.debugMode,
             lastHandledCaptureSeq = prefs.lastHandledCaptureSeq,
+            lastHandledStreamSessionId = prefs.lastHandledStreamSessionId,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -173,8 +181,18 @@ open class OpticalScannerViewModel : ViewModel() {
     }
 
     fun selectLayoutPreset(preset: BlobLayoutPreset) {
+        val laneCount = controlPrefs.value.laneCountMode.laneCount ?: BlobRole.entries.size
         controlPrefs.update { it.copy(selectedLayoutPreset = preset) }
-        pipeline.setRegions(preset.defaultRegions(BlobLayoutPreset.DEFAULT_SPAN))
+        pipeline.setRegions(preset.regionsForLanes(laneCount, BlobLayoutPreset.DEFAULT_SPAN))
+    }
+
+    fun selectLaneCountMode(mode: LaneCountMode) {
+        val preset = controlPrefs.value.selectedLayoutPreset
+        controlPrefs.update { it.copy(laneCountMode = mode) }
+        pipeline.setRegions(
+            preset.regionsForLanes(mode.laneCount ?: BlobRole.entries.size, BlobLayoutPreset.DEFAULT_SPAN),
+        )
+        pipeline.setLaneCountMode(mode)
     }
 
     fun setAutoTrackingEnabled(enabled: Boolean) {
@@ -256,6 +274,10 @@ open class OpticalScannerViewModel : ViewModel() {
         controlPrefs.update { it.copy(lastHandledCaptureSeq = captureSeq) }
     }
 
+    fun markStreamStartedHandled(sessionId: Long) {
+        controlPrefs.update { it.copy(lastHandledStreamSessionId = sessionId) }
+    }
+
     fun buildDebugReport(reportTitle: String = "Optical Debug"): String {
         val s = uiState.value
         val p = s.pipeline
@@ -324,8 +346,9 @@ open class OpticalScannerViewModel : ViewModel() {
             appendLine(
                 String.format(
                     Locale.US,
-                    "Layout=%s bitOrder=%s",
+                    "Layout=%s lanes=%s bitOrder=%s",
                     s.selectedLayoutPreset.name,
+                    s.laneCountMode.shortLabel,
                     s.bitOrderMode.name,
                 ),
             )

@@ -29,6 +29,7 @@ import com.dogecoding.android_embedded.databinding.FragmentOpticalScannerBinding
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.protocol.CapturedOpticalPacket
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.BitOrderMode
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.BlobLayoutPreset
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.LaneCountMode
 import com.google.android.material.slider.Slider
 import kotlinx.coroutines.launch
 
@@ -181,6 +182,11 @@ open class OpticalScannerFragment : Fragment() {
         root.performHapticFeedback(constant)
     }
 
+    protected fun triggerStreamStartHaptic() {
+        val root = _binding?.root ?: return
+        root.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+    }
+
     private fun applySystemBarInsets() {
         val topCard = binding.cardTopHud
         val bottomHud = binding.layoutBottomHud
@@ -286,6 +292,21 @@ open class OpticalScannerFragment : Fragment() {
             scannerViewModel.selectLayoutPreset(preset)
         }
 
+        binding.chipGroupLaneCount.setOnCheckedStateChangeListener { _, checkedIds ->
+            if (suppressControlCallbacks) return@setOnCheckedStateChangeListener
+            val mode = when (checkedIds.firstOrNull()) {
+                R.id.chip_lanes_1 -> LaneCountMode.LANES_1
+                R.id.chip_lanes_2 -> LaneCountMode.LANES_2
+                R.id.chip_lanes_4 -> LaneCountMode.LANES_4
+                R.id.chip_lanes_8 -> LaneCountMode.LANES_8
+                R.id.chip_lanes_16 -> LaneCountMode.LANES_16
+                R.id.chip_lanes_32 -> LaneCountMode.LANES_32
+                R.id.chip_lanes_64 -> LaneCountMode.LANES_64
+                else -> LaneCountMode.AUTO
+            }
+            scannerViewModel.selectLaneCountMode(mode)
+        }
+
         binding.chipGroupBitOrder.setOnCheckedStateChangeListener { _, checkedIds ->
             if (suppressControlCallbacks) return@setOnCheckedStateChangeListener
             val mode = when (checkedIds.firstOrNull()) {
@@ -381,6 +402,11 @@ open class OpticalScannerFragment : Fragment() {
             newTrackingStatus = pipeline.trackingStatus,
             newActiveProfile = pipeline.activeProfile,
             newDebugMode = state.debugMode,
+            newDiscoveryStage = pipeline.discoveryStage,
+            newBytesReceived = pipeline.bytesReceivedInBurst,
+            newSymbolsReceived = pipeline.symbolsReceivedInBurst,
+            newDiscoveryStepProgress = pipeline.discoveryStepProgress,
+            newSymbolCellProgress = pipeline.symbolCellProgress,
         )
 
         zoomController?.render(
@@ -430,6 +456,17 @@ open class OpticalScannerFragment : Fragment() {
         }
 
         hudRenderer?.render(state, isCaptureCardVisible())
+
+        val streamSessionId = pipeline.streamSessionId
+        if (streamSessionId > 0L &&
+            pipeline.isValidStreamActive &&
+            state.lastHandledStreamSessionId != streamSessionId
+        ) {
+            scannerViewModel.markStreamStartedHandled(streamSessionId)
+            triggerStreamStartHaptic()
+            hudRenderer?.pulseStreamStarted()
+        }
+
         renderAdvancedControlsPanel(state)
         onScannerUiStateRendered(state)
     }
@@ -463,6 +500,19 @@ open class OpticalScannerFragment : Fragment() {
         }
         if (binding.chipGroupRxLayout.checkedChipId != layoutChipId) {
             binding.chipGroupRxLayout.check(layoutChipId)
+        }
+        val laneCountChipId = when (state.laneCountMode) {
+            LaneCountMode.AUTO -> R.id.chip_lanes_auto
+            LaneCountMode.LANES_1 -> R.id.chip_lanes_1
+            LaneCountMode.LANES_2 -> R.id.chip_lanes_2
+            LaneCountMode.LANES_4 -> R.id.chip_lanes_4
+            LaneCountMode.LANES_8 -> R.id.chip_lanes_8
+            LaneCountMode.LANES_16 -> R.id.chip_lanes_16
+            LaneCountMode.LANES_32 -> R.id.chip_lanes_32
+            LaneCountMode.LANES_64 -> R.id.chip_lanes_64
+        }
+        if (binding.chipGroupLaneCount.checkedChipId != laneCountChipId) {
+            binding.chipGroupLaneCount.check(laneCountChipId)
         }
         val bitOrderChipId = when (state.bitOrderMode) {
             BitOrderMode.AUTO -> R.id.chip_order_auto

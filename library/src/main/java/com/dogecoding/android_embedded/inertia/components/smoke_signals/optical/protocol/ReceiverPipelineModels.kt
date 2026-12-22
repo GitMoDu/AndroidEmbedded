@@ -7,6 +7,7 @@ import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.BlobRegion
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.DetectedBitDirection
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.FrameBlobSnapshot
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.LaneCountMode
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripCutoutQuad
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.TrackingStatus
 
@@ -34,6 +35,7 @@ data class OpticalDebugTelemetry(
     val monochromeExpectedBytes: Int? = null,
     val monochromeRecentHexBytes: List<String> = emptyList(),
     val trackingStatus: TrackingStatus = TrackingStatus.SEARCHING,
+    val laneCountMode: LaneCountMode = LaneCountMode.AUTO,
     val stripAngleDeg: Float = 0f,
     val stripPitchPx: Float = 0f,
     val perspectiveC: Float = 0f,
@@ -53,18 +55,33 @@ data class ReceiverPipelineState(
     val regions: List<BlobRegion> = BlobLayoutPreset.HORIZONTAL_STRIP.defaultRegions(),
     val trackingStatus: TrackingStatus = TrackingStatus.SEARCHING,
     val cutoutQuad: StripCutoutQuad? = null,
+    val laneCountMode: LaneCountMode = LaneCountMode.AUTO,
     val bitOrderMode: BitOrderMode = BitOrderMode.AUTO,
     val activeDirection: DetectedBitDirection? = null,
     val latestSnapshot: FrameBlobSnapshot? = null,
     val clockTicksObserved: Long = 0L,
     val bytesReceivedInBurst: Int = 0,
     val expectedBytesInBurst: Int? = null,
+    val streamSessionId: Long = 0L,
+    val discoveryStepProgress: Float = 0f,
+    val symbolsReceivedInBurst: Int = 0,
+    val symbolCellProgress: Int = 0,
+    val streamElapsedMs: Long = 0L,
     val captureSequence: Long = 0L,
     val lastCapturedPacket: CapturedOpticalPacket? = null,
     val captureHistory: List<CapturedOpticalPacket> = emptyList(),
     val lastError: String? = null,
     val debug: OpticalDebugTelemetry = OpticalDebugTelemetry(),
-)
+) {
+    /**
+     * True once Discovery v1 has validated a profile (`PAYLOAD_GUARD`) and throughout active
+     * monochrome or parallel payload reception.
+     */
+    val isValidStreamActive: Boolean
+        get() = discoveryStage == DiscoveryStage.PAYLOAD_GUARD ||
+            discoveryStage == DiscoveryStage.PAYLOAD_MONOCHROME ||
+            discoveryStage == DiscoveryStage.PAYLOAD_PARALLEL
+}
 
 internal class InitialParallelLaneLevels(
     val low: FloatArray,
