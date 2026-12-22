@@ -2615,4 +2615,329 @@ class OpticalStripTrackerTest {
             .isEqualTo(ReceiverStatus.CAPTURED)
         assertThat(state.lastCapturedPacket?.payloadBytes).isEqualTo(minPayload)
     }
+
+    @Test
+    fun manualLaneCountMode_1x_holdsAcrossLongDarkPauseAndLargeShiftWhileIgnoringStaticDistractor() {
+        val tracker = OpticalStripTracker()
+        val sampler = RoiBlobSampler(autoAdaptive = true)
+        val logs = mutableListOf<String>()
+        val pipeline = OpticalReceiverPipeline(
+            blobSampler = sampler,
+            blobDetector = tracker,
+            onDebugLog = { logs.add(it) },
+        )
+
+        pipeline.setLaneCountMode(LaneCountMode.LANES_1)
+        assertThat(pipeline.state.value.laneCountMode).isEqualTo(LaneCountMode.LANES_1)
+        // Manual lane count must survive reset / debug clear.
+        pipeline.clearDebugHistory()
+        assertThat(pipeline.state.value.laneCountMode).isEqualTo(LaneCountMode.LANES_1)
+
+        val w = 360
+        val h = 480
+        val framePeriodNs = 16_666_667L
+        var ts = 1_000_000_000L
+
+        var ledX = 140f
+        var ledY = 200f
+        val staticX = 174f // 34 px away from initial LED position
+        val staticY = 200f
+
+        val baseScene = ByteArray(w * h) { 10 }
+        paintSingleLed(baseScene, w, h, cx = staticX, cy = staticY, radiusPx = 7.0f, boost = 245f)
+
+        var everJumpedToStatic = false
+
+        fun feedFrame(isHigh: Boolean) {
+            val buf = baseScene.copyOf()
+            if (isHigh) {
+                paintSingleLed(buf, w, h, cx = ledX, cy = ledY, radiusPx = 6.5f, boost = 190f)
+            }
+            pipeline.onFrame(
+                LuminanceFrame(
+                    width = w,
+                    height = h,
+                    rowStride = w,
+                    pixelStride = 1,
+                    rotationDegrees = 0,
+                    timestampNs = ts,
+                    yPlane = buf,
+                ),
+            )
+            val s = pipeline.state.value
+            if (s.trackingStatus == TrackingStatus.LOCKED) {
+                val cxPx = s.regions[0].center.x * (w - 1)
+                val cyPx = s.regions[0].center.y * (h - 1)
+                val distToStatic = hypot((cxPx - staticX).toDouble(), (cyPx - staticY).toDouble())
+                val distToLed = hypot((cxPx - ledX).toDouble(), (cyPx - ledY).toDouble())
+                if (distToStatic < 14.0 && distToStatic < distToLed) {
+                    everJumpedToStatic = true
+                }
+            }
+            ts += framePeriodNs
+        }
+
+        fun feedMonoBurst() {
+            val cellNs = DiscoveryProtocol.CELL_PERIOD_NS
+            val discLevels = DiscoveryProtocol.encodeDiscoveryLevels(OpticalProfile.LANES_1)
+            val payLevels = FourBFiveB.encodeMonochromeLevels(goldenBurst)
+            val discStart = ts
+            val discEnd = discStart + discLevels.size * cellNs
+            val payStart = discEnd + DiscoveryProtocol.PAYLOAD_HANDOVER_NS
+            val payEnd = payStart + payLevels.size * cellNs
+            while (ts < payEnd + DiscoveryProtocol.TRAILING_PAUSE_NS) {
+                val high = when {
+                    ts < discEnd -> discLevels[((ts - discStart) / cellNs).toInt().coerceIn(0, discLevels.lastIndex)]
+                    ts < payStart -> false
+                    ts < payEnd -> payLevels[((ts - payStart) / cellNs).toInt().coerceIn(0, payLevels.lastIndex)]
+                    else -> false
+                }
+                feedFrame(high)
+            }
+        }
+
+        // Static warmup: must not lock onto the bright static distractor.
+        repeat(10) { feedFrame(false) }
+        assertThat(pipeline.state.value.trackingStatus).isEqualTo(TrackingStatus.SEARCHING)
+
+        // Burst #1 at (140, 200) -> locks 1-lane and captures.
+        feedMonoBurst()
+        assertThat(pipeline.state.value.captureSequence).isEqualTo(1L)
+        assertThat(pipeline.state.value.trackingStatus).isEqualTo(TrackingStatus.LOCKED)
+        assertThat(pipeline.state.value.regions).hasSize(1)
+
+        // Stay completely dark (LED OFF) for 3.0 seconds (180 frames at 60fps — well beyond 1.4s/2.5s).
+        var stayedLockedDuringDarkPause = true
+        repeat(180) {
+            feedFrame(false)
+            if (pipeline.state.value.trackingStatus != TrackingStatus.LOCKED) {
+                stayedLockedDuringDarkPause = false
+            }
+        }
+        assertThat(stayedLockedDuringDarkPause).isTrue()
+        assertThat(everJumpedToStatic).isFalse()
+
+        // While LED was OFF, move camera so LED reappears 150px away at (260, 290).
+        ledX = 260f
+        ledY = 290f
+
+        // Burst #2 at the new location -> re-anchors immediately and captures cleanly.
+        feedMonoBurst()
+        val finalState = pipeline.state.value
+        com.google.common.truth.Truth.assertWithMessage("logs:\n${logs.joinToString("\n")}")
+            .that(finalState.captureSequence).isEqualTo(2L)
+        assertThat(finalState.trackingStatus).isEqualTo(TrackingStatus.LOCKED)
+        assertThat(finalState.regions).hasSize(1)
+        assertThat(finalState.regions[0].center.x * (w - 1)).isWithin(16f).of(ledX)
+        assertThat(finalState.regions[0].center.y * (h - 1)).isWithin(16f).of(ledY)
+        assertThat(finalState.lastCapturedPacket?.payloadBytes).isEqualTo(goldenPayload)
+        assertThat(everJumpedToStatic).isFalse()
+    }
+
+    @Test
+    fun manualLaneCountMode_1x_largeHandheldJumpsDuringPayloadDarkCells_tracksAndDecodesCleanly() {
+        val tracker = OpticalStripTracker()
+        val sampler = RoiBlobSampler(autoAdaptive = true)
+        val logs = mutableListOf<String>()
+        val pipeline = OpticalReceiverPipeline(
+            blobSampler = sampler,
+            blobDetector = tracker,
+            onDebugLog = { logs.add(it) },
+        )
+        pipeline.setLaneCountMode(LaneCountMode.LANES_1)
+
+        val w = 360
+        val h = 480
+        val framePeriodNs = 16_666_667L
+        var ts = 1_000_000_000L
+
+        var ledX = 110f
+        var ledY = 180f
+
+        fun feedFrame(isHigh: Boolean) {
+            val buf = ByteArray(w * h) { 10 }
+            if (isHigh) {
+                paintSingleLed(buf, w, h, cx = ledX, cy = ledY, radiusPx = 6.5f, boost = 195f)
+            }
+            pipeline.onFrame(
+                LuminanceFrame(
+                    width = w,
+                    height = h,
+                    rowStride = w,
+                    pixelStride = 1,
+                    rotationDegrees = 0,
+                    timestampNs = ts,
+                    yPlane = buf,
+                ),
+            )
+            ts += framePeriodNs
+        }
+
+        repeat(6) { feedFrame(false) }
+
+        val cellNs = DiscoveryProtocol.CELL_PERIOD_NS
+        val discLevels = DiscoveryProtocol.encodeDiscoveryLevels(OpticalProfile.LANES_1)
+        val payLevels = FourBFiveB.encodeMonochromeLevels(goldenBurst)
+        val discStart = ts
+        val discEnd = discStart + discLevels.size * cellNs
+        val payStart = discEnd + DiscoveryProtocol.PAYLOAD_HANDOVER_NS
+        val payEnd = payStart + payLevels.size * cellNs
+
+        var appliedHandoverJump = false
+        var appliedMidPayloadJump = false
+        while (ts < payEnd + DiscoveryProtocol.TRAILING_PAUSE_NS) {
+            val high = when {
+                ts < discEnd -> discLevels[((ts - discStart) / cellNs).toInt().coerceIn(0, discLevels.lastIndex)]
+                ts < payStart -> false
+                ts < payEnd -> payLevels[((ts - payStart) / cellNs).toInt().coerceIn(0, payLevels.lastIndex)]
+                else -> false
+            }
+            // Apply a 55px sudden shift while LED is OFF during handover, and another 60px shift
+            // on a dark cell mid-payload (with zero gyro aid!).
+            if (!appliedHandoverJump && ts >= discEnd + DiscoveryProtocol.PAYLOAD_HANDOVER_NS / 2) {
+                ledX += 55f
+                ledY += 25f
+                appliedHandoverJump = true
+            }
+            if (!appliedMidPayloadJump && ts >= payStart + (payEnd - payStart) / 2 && !high) {
+                ledX += 48f
+                ledY += 36f
+                appliedMidPayloadJump = true
+            }
+            // Add continuous handheld drift on every frame.
+            ledX = (ledX + 0.35f).coerceIn(40f, w - 40f)
+            ledY = (ledY + 0.20f).coerceIn(40f, h - 40f)
+            feedFrame(high)
+        }
+
+        val state = pipeline.state.value
+        com.google.common.truth.Truth.assertWithMessage("logs:\n${logs.joinToString("\n")}")
+            .that(state.status)
+            .isEqualTo(ReceiverStatus.CAPTURED)
+        assertThat(state.trackingStatus).isEqualTo(TrackingStatus.LOCKED)
+        assertThat(state.lastCapturedPacket?.linkCrcValid).isTrue()
+        assertThat(state.lastCapturedPacket?.payloadBytes).isEqualTo(goldenPayload)
+    }
+
+    @Test
+    fun manualLaneCountMode_2x_acquiresBareTwoPeakStripImmediatelyOnFirstFlashAndDecodes() {
+        val tracker = OpticalStripTracker()
+        val sampler = RoiBlobSampler(autoAdaptive = true)
+        val logs = mutableListOf<String>()
+        val pipeline = OpticalReceiverPipeline(
+            blobSampler = sampler,
+            blobDetector = tracker,
+            onDebugLog = { logs.add(it) },
+        )
+        pipeline.setLaneCountMode(LaneCountMode.LANES_2)
+
+        val w = 360
+        val h = 480
+        val framePeriodNs = 16_666_667L
+        var ts = 1_000_000_000L
+
+        fun renderTwoSlots(slotHighs: BooleanArray) {
+            val buf = ByteArray(w * h) { 10 }
+            paint1DStrip(
+                buffer = buf,
+                width = w,
+                height = h,
+                centerX = 180f,
+                centerY = 240f,
+                angleRad = 0.05f,
+                halfLengthPx = 36f,
+                perspectiveC = 0f,
+                slotHighs = slotHighs,
+                ledRadiusPx = 5.5f,
+                ledBoost = FloatArray(2) { 210f },
+            )
+            pipeline.onFrame(
+                LuminanceFrame(
+                    width = w,
+                    height = h,
+                    rowStride = w,
+                    pixelStride = 1,
+                    rotationDegrees = 0,
+                    timestampNs = ts,
+                    yPlane = buf,
+                ),
+            )
+            ts += framePeriodNs
+        }
+
+        // Warmup dark frames, then a single 2-LED flash -> locks immediately as 2 slots in manual 2x!
+        repeat(4) { renderTwoSlots(booleanArrayOf(false, false)) }
+        renderTwoSlots(booleanArrayOf(true, true))
+        assertThat(pipeline.state.value.trackingStatus).isEqualTo(TrackingStatus.LOCKED)
+        assertThat(pipeline.state.value.regions).hasSize(2)
+        assertThat(pipeline.state.value.laneCountMode).isEqualTo(LaneCountMode.LANES_2)
+
+        // Return to dark for a brief pause, then transmit full 2-lane Discovery v1 + golden payload.
+        repeat(10) { renderTwoSlots(booleanArrayOf(false, false)) }
+        feedParallelBurstFrames(
+            startTs = ts,
+            framePeriodNs = framePeriodNs,
+            laneCount = 2,
+            payloadBytes = goldenBurst,
+            reversed = false,
+            renderAllSlots = ::renderTwoSlots,
+        )
+
+        val state = pipeline.state.value
+        com.google.common.truth.Truth.assertWithMessage("logs:\n${logs.joinToString("\n")}")
+            .that(state.status)
+            .isEqualTo(ReceiverStatus.CAPTURED)
+        assertThat(state.activeProfile).isEqualTo(OpticalProfile.LANES_2)
+        assertThat(state.lastCapturedPacket?.payloadBytes).isEqualTo(goldenPayload)
+    }
+
+    @Test
+    fun manualLaneCountMode_1x_gyroFeedForwardTracksAcrossDarkFrames() {
+        val tracker = OpticalStripTracker()
+        tracker.setManualLaneCount(1)
+
+        val w = 360
+        val h = 480
+        val framePeriodNs = 16_666_667L
+        var ts = 1_000_000_000L
+
+        var ledX = 120f
+        val ledY = 220f
+
+        fun makeFrame(isHigh: Boolean, gyroDxNorm: Float = 0f): LuminanceFrame {
+            val buf = ByteArray(w * h) { 10 }
+            if (isHigh) {
+                paintSingleLed(buf, w, h, cx = ledX, cy = ledY, radiusPx = 6.5f, boost = 200f)
+            }
+            return LuminanceFrame(
+                width = w,
+                height = h,
+                rowStride = w,
+                pixelStride = 1,
+                rotationDegrees = 0,
+                timestampNs = ts,
+                yPlane = buf,
+                gyroShiftNormX = gyroDxNorm,
+            ).also { ts += framePeriodNs }
+        }
+
+        // Acquire 1-lane lock via 2 flicker edges (OFF -> ON -> OFF).
+        repeat(4) { tracker.detect(makeFrame(false)) }
+        repeat(3) { tracker.detect(makeFrame(true)) }
+        repeat(3) { tracker.detect(makeFrame(false)) }
+        val lockedInitial = tracker.detect(makeFrame(true)) as? BlobDetectionResult.Locked
+        assertThat(lockedInitial).isNotNull()
+        val initialX = lockedInitial!!.regions[0].center.x * (w - 1)
+        assertThat(initialX).isWithin(8f).of(ledX)
+
+        // Turn LED OFF for 15 frames while phone rotates (gyroShiftNormX = +0.01/frame -> +54px).
+        var latestLocked: BlobDetectionResult.Locked? = null
+        repeat(15) {
+            ledX += 0.01f * w
+            latestLocked = tracker.detect(makeFrame(isHigh = false, gyroDxNorm = 0.01f)) as? BlobDetectionResult.Locked
+            assertThat(latestLocked).isNotNull()
+        }
+        val predictedX = latestLocked!!.regions[0].center.x * (w - 1)
+        assertThat(predictedX).isWithin(10f).of(ledX)
+    }
 }

@@ -20,6 +20,9 @@ internal object StripTrackerConfig {
     const val HIGH_DIFF_FRESHNESS_NS = 650_000_000L
     const val LOCALIZED_FLICKER_RESET_NS = 700_000_000L
     const val MIN_FLICKER_EDGES_TO_LOCK = 3
+    const val MIN_MANUAL_SINGLE_LANE_FLICKER_EDGES = 2
+    const val WIDE_MODULATION_MAX_FRAC_DEFAULT = 0.38f
+    const val WIDE_MODULATION_MAX_FRAC_MANUAL_SINGLE = 0.55f
     const val SLOT_BASELINE_TAU_MS = 250f
     const val MIN_LOCK_MOD_DELTA = 14f
     const val STATIC_LOCK_YIELD_TO_FLICKER_NS = 350_000_000L
@@ -35,6 +38,8 @@ internal object StripTrackerConfig {
     const val MAX_PERSPECTIVE_C = 0.42f
     const val SCALE_DEADBAND = 0.022f
     const val LOCK_DARK_TIMEOUT_NS = 1_400_000_000L
+    const val SINGLE_LANE_LOCK_DARK_TIMEOUT_NS = 2_500_000_000L
+    const val MANUAL_SINGLE_LANE_LOCK_DARK_TIMEOUT_NS = 4_500_000_000L
     const val BLACK_OFF_PEDESTAL_SUPPRESS_NS = 1_500_000_000L
     val VALLEY_PROBE_FRACS = floatArrayOf(0.38f, 0.41f, 0.44f, 0.47f, 0.50f, 0.53f, 0.56f, 0.59f, 0.62f)
 }

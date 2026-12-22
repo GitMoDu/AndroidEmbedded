@@ -3,12 +3,14 @@ package com.dogecoding.android_embedded.inertia.components.smoke_signals.optical
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.BLACK_OFF_PEDESTAL_SUPPRESS_NS
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.DIFFUSED_BAR_VALLEY_THRESHOLD
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.LOCK_DARK_TIMEOUT_NS
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.MANUAL_SINGLE_LANE_LOCK_DARK_TIMEOUT_NS
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.MAX_SLOT_COUNT
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.MIN_LOCK_MOD_DELTA
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.MIN_LOCK_SLOT_CONTRAST
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.MIN_MOD_SPAN
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.MIN_PEDESTAL_TRACK_CONTRAST
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.SCALE_DEADBAND
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.SINGLE_LANE_LOCK_DARK_TIMEOUT_NS
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.SLOT_BASELINE_TAU_MS
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.VALLEY_PROBE_FRACS
 import kotlin.math.PI
@@ -35,16 +37,26 @@ internal class LockedStripTracker(
     private val slotMeasX = FloatArray(MAX_SLOT_COUNT)
     private val slotMeasY = FloatArray(MAX_SLOT_COUNT)
     private val slotContrast = FloatArray(MAX_SLOT_COUNT)
+    private val modPeakScratch = FloatArray(2)
 
     fun trackLockedStrip(
         frame: LuminanceFrame,
         model: StripModel,
         discoveryListening: Boolean,
+        manualSingleLane: Boolean = false,
     ): Boolean {
         val uw = frame.uprightWidth.toFloat()
         val uh = frame.uprightHeight.toFloat()
         val slotCount = model.slotCount
         val lastSlot = model.lastSlot
+
+        // For 1-lane tracking, apply gyroscope feed-forward motion prediction before visual
+        // measurement so handheld rotation while the LED is OFF keeps the ROI on target.
+        if (slotCount == 1 && (frame.gyroShiftNormX != 0f || frame.gyroShiftNormY != 0f)) {
+            model.centerX = (model.centerX + frame.gyroShiftNormX * uw).coerceIn(0f, (uw - 1f).coerceAtLeast(0f))
+            model.centerY = (model.centerY + frame.gyroShiftNormY * uh).coerceIn(0f, (uh - 1f).coerceAtLeast(0f))
+            model.recomputeSlotCoords()
+        }
 
         // Bail out if strip drifted completely out of view.
         if (model.centerX < -model.pitchPx || model.centerX > uw + model.pitchPx ||
@@ -57,10 +69,13 @@ internal class LockedStripTracker(
         // rejection so a bright HIGH neighbor cannot pull an adjacent dim LOW blob's centroid.
         val perpX = -model.dirY
         val perpY = model.dirX
-        val searchRadius = if (slotCount == 1) {
-            max(model.pitchPx * 0.80f, 16f).coerceIn(10f, 48f)
+        val minDim = min(uw, uh)
+        val multiLaneSearchRadius = (model.pitchPx * 0.42f).coerceIn(3f, 48f)
+        val singleLaneUngatedSearchRadius = max(model.pitchPx * 0.75f, 16f).coerceIn(10f, 28f)
+        val singleLaneModGatedSearchRadius = if (manualSingleLane) {
+            max(model.pitchPx * 1.60f, minDim * 0.12f).coerceIn(28f, 110f)
         } else {
-            (model.pitchPx * 0.42f).coerceIn(3f, 48f)
+            max(model.pitchPx * 1.25f, minDim * 0.08f).coerceIn(20f, 76f)
         }
         val litThreshold = if (model.hasPedestal) {
             max(
@@ -100,11 +115,16 @@ internal class LockedStripTracker(
                 } else {
                     0f
                 }
+                val slotSearchRadius = when {
+                    slotCount > 1 -> multiLaneSearchRadius
+                    slotMinModSpan > 0f -> singleLaneModGatedSearchRadius
+                    else -> singleLaneUngatedSearchRadius
+                }
                 val meas = StripGeometryFitter.measureLocalCentroid(
                     frame = frame,
                     predX = px,
                     predY = py,
-                    searchRadiusPx = searchRadius,
+                    searchRadiusPx = slotSearchRadius,
                     localBg = bg,
                     axisDirX = if (slotCount == 1) 0f else model.dirX,
                     axisDirY = if (slotCount == 1) 0f else model.dirY,
@@ -143,22 +163,41 @@ internal class LockedStripTracker(
             litCount in 1 until slotCount &&
             model.consecutivePartialDiscoveryFrames >= 2
         if (litCount == 0 || (model.hasPedestal && litCount < recenterDropThreshold) || discoveryPartialDrop) {
-            val minMatchesRequired = if (litCount > 0) {
-                max(litCount + 1, if (discoveryPartialDrop) slotCount else min(2, slotCount))
-            } else if (discoveryListening && slotCount >= 2) {
-                max(min(2, slotCount), (slotCount * 3 + 3) / 4)
+            val recovered = if (slotCount == 1 && litCount == 0) {
+                trySingleLaneModulationRecenter(
+                    frame = frame,
+                    model = model,
+                    perpX = perpX,
+                    perpY = perpY,
+                    litThreshold = litThreshold,
+                    manualSingleLane = manualSingleLane,
+                ) || tryVisualCutoutRecenter(
+                    frame = frame,
+                    model = model,
+                    perpX = perpX,
+                    perpY = perpY,
+                    litThreshold = litThreshold,
+                    minMatchesOverride = 0,
+                    allowPartialAlongShift = true,
+                )
             } else {
-                0
+                val minMatchesRequired = if (litCount > 0) {
+                    max(litCount + 1, if (discoveryPartialDrop) slotCount else min(2, slotCount))
+                } else if (discoveryListening && slotCount >= 2) {
+                    max(min(2, slotCount), (slotCount * 3 + 3) / 4)
+                } else {
+                    0
+                }
+                tryVisualCutoutRecenter(
+                    frame = frame,
+                    model = model,
+                    perpX = perpX,
+                    perpY = perpY,
+                    litThreshold = litThreshold,
+                    minMatchesOverride = minMatchesRequired,
+                    allowPartialAlongShift = litCount == 0,
+                )
             }
-            val recovered = tryVisualCutoutRecenter(
-                frame = frame,
-                model = model,
-                perpX = perpX,
-                perpY = perpY,
-                litThreshold = litThreshold,
-                minMatchesOverride = minMatchesRequired,
-                allowPartialAlongShift = litCount == 0,
-            )
             if (recovered) {
                 model.consecutivePartialDiscoveryFrames = 0
                 measureAllSlots()
@@ -255,7 +294,12 @@ internal class LockedStripTracker(
             }
         } else {
             val darkDurationNs = frame.timestampNs - model.lastLitTimestampNs
-            return darkDurationNs <= LOCK_DARK_TIMEOUT_NS
+            val darkTimeoutNs = when {
+                slotCount == 1 && manualSingleLane -> MANUAL_SINGLE_LANE_LOCK_DARK_TIMEOUT_NS
+                slotCount == 1 -> SINGLE_LANE_LOCK_DARK_TIMEOUT_NS
+                else -> LOCK_DARK_TIMEOUT_NS
+            }
+            return darkDurationNs <= darkTimeoutNs
         }
 
         // Step 3: Damped visual re-anchoring (SNR-weighted 2D similarity fit when >= 2 spaced slots
@@ -457,7 +501,11 @@ internal class LockedStripTracker(
                 sumDx += slotMeasX[i] - model.slotX[i]
                 sumDy += slotMeasY[i] - model.slotY[i]
             }
-            val maxShift = model.pitchPx * 0.40f
+            val maxShift = if (slotCount == 1) {
+                max(model.pitchPx * 1.40f, if (manualSingleLane) 64f else 36f)
+            } else {
+                model.pitchPx * 0.40f
+            }
             val tx = (sumDx / fitCount).coerceIn(-maxShift, maxShift)
             val ty = (sumDy / fitCount).coerceIn(-maxShift, maxShift)
             if (model.isDiffusedBar && slotCount >= 2 && fitCount < slotCount) {
@@ -470,8 +518,13 @@ internal class LockedStripTracker(
                 model.centerX += model.dirX * along * 0.15f + perpX * perp * 0.55f
                 model.centerY += model.dirY * along * 0.15f + perpY * perp * 0.55f
             } else {
-                model.centerX += tx * 0.55f
-                model.centerY += ty * 0.55f
+                val gain = when {
+                    slotCount == 1 && manualSingleLane -> 0.90f
+                    slotCount == 1 -> 0.80f
+                    else -> 0.55f
+                }
+                model.centerX += tx * gain
+                model.centerY += ty * gain
             }
         }
 
@@ -483,6 +536,7 @@ internal class LockedStripTracker(
         frame: LuminanceFrame,
         model: StripModel,
         expectedLaneCount: Int?,
+        manualSingleLane: Boolean = false,
     ): BlobDetectionResult.Locked {
         val slotCount = model.slotCount
         val lastSlot = model.lastSlot
@@ -525,8 +579,16 @@ internal class LockedStripTracker(
         // Tight rotated cutout quad around the N-blob strip (or full 1-lane lamp/strip span).
         val perpX = -model.dirY
         val perpY = model.dirX
-        val padAlong = if (slotCount == 1) max(model.pitchPx.coerceAtMost(24f) * 0.70f, 10f) else model.pitchPx * 0.90f
-        val padPerp = if (slotCount == 1) max(model.pitchPx * 0.92f, 12f) else model.pitchPx * 1.10f
+        val padAlong = when {
+            slotCount == 1 && manualSingleLane -> max(model.pitchPx.coerceAtMost(28f) * 0.88f, 14f)
+            slotCount == 1 -> max(model.pitchPx.coerceAtMost(24f) * 0.70f, 10f)
+            else -> model.pitchPx * 0.90f
+        }
+        val padPerp = when {
+            slotCount == 1 && manualSingleLane -> max(model.pitchPx * 1.12f, 16f)
+            slotCount == 1 -> max(model.pitchPx * 0.92f, 12f)
+            else -> model.pitchPx * 1.10f
+        }
 
         val startX: Float
         val startY: Float
@@ -752,5 +814,66 @@ internal class LockedStripTracker(
             return true
         }
         return false
+    }
+
+    /**
+     * Wide-radius, modulation-gated shift recovery specifically for single-lane (`1x`) targets.
+     *
+     * When a single LED turns OFF and the phone moves before the next lit cell, the LED can
+     * reappear well outside the tight local centroid window. Because `1x` has no neighboring lanes
+     * to alias against, we scan the downsampled modulation grid for the nearest actively
+     * modulating bright cluster (strictly ignoring static bright distractors whose `modSpan` is
+     * zero) and refine it to sub-pixel accuracy.
+     */
+    private fun trySingleLaneModulationRecenter(
+        frame: LuminanceFrame,
+        model: StripModel,
+        perpX: Float,
+        perpY: Float,
+        litThreshold: Float,
+        manualSingleLane: Boolean,
+    ): Boolean {
+        if (!grid.isModGridFresh(frame.timestampNs)) return false
+        val uw = frame.uprightWidth.toFloat()
+        val uh = frame.uprightHeight.toFloat()
+        val maxDistPx = if (manualSingleLane) {
+            hypot(uw.toDouble(), uh.toDouble()).toFloat() * 0.65f
+        } else {
+            max(model.pitchPx * 4.5f, min(uw, uh) * 0.28f)
+        }
+        val minModSpan = MIN_MOD_SPAN * 0.50f
+        val minBrightExcess = max(MIN_MOD_SPAN * 0.45f, litThreshold * 0.65f)
+        val found = grid.findNearestModulatingBrightPeak(
+            refX = model.centerX,
+            refY = model.centerY,
+            maxDistPx = maxDistPx,
+            minModSpan = minModSpan,
+            minBrightExcess = minBrightExcess,
+            outXy = modPeakScratch,
+        )
+        if (!found) return false
+
+        val candX = modPeakScratch[0]
+        val candY = modPeakScratch[1]
+        val perpBg = StripGeometryFitter.samplePerpendicularBackground(
+            frame, candX, candY, perpX, perpY, model.pitchPx,
+        )
+        val refineRadius = max(model.pitchPx * 0.90f, grid.gridStep * 3f).coerceIn(12f, 44f)
+        val meas = StripGeometryFitter.measureLocalCentroid(
+            frame = frame,
+            predX = candX,
+            predY = candY,
+            searchRadiusPx = refineRadius,
+            localBg = perpBg,
+            minModSpan = MIN_MOD_SPAN * 0.40f,
+            grid = grid,
+        )
+        if (meas.contrast < litThreshold * 0.80f) return false
+
+        model.centerX = meas.cx
+        model.centerY = meas.cy
+        model.slotPcbBg[0] = perpBg
+        model.recomputeSlotCoords()
+        return true
     }
 }

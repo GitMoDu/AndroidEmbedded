@@ -2,10 +2,15 @@ package com.dogecoding.android_embedded.inertia.components.smoke_signals.optical
 
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.DEAD_SLOT_EVICT_NS
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.DIFFUSED_BAR_VALLEY_THRESHOLD
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.MANUAL_SINGLE_LANE_LOCK_DARK_TIMEOUT_NS
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.MIN_FLICKER_EDGES_TO_LOCK
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.MIN_MANUAL_SINGLE_LANE_FLICKER_EDGES
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.SINGLE_LANE_LOCK_DARK_TIMEOUT_NS
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.STATIC_LOCK_IDLE_TIMEOUT_NS
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.STATIC_LOCK_YIELD_TO_FLICKER_NS
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.SUPPORTED_STRIP_COUNTS
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.WIDE_MODULATION_MAX_FRAC_DEFAULT
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.WIDE_MODULATION_MAX_FRAC_MANUAL_SINGLE
 import kotlin.math.max
 
 /**
@@ -38,11 +43,20 @@ class OpticalStripTracker : BlobDetector {
 
     private var discoveryListening = true
 
-    // Optional target lane count supplied by v5 discovery descriptor (1, 2, 4, 8, 16, 32, or 64).
+    // Optional user-selected fixed lane count (1, 2, 4, 8, 16, 32, or 64). Persists across reset().
+    private var manualLaneCount: Int? = null
+
+    // Optional target lane count supplied by discovery descriptor (1, 2, 4, 8, 16, 32, or 64).
     private var expectedLaneCount: Int? = null
 
     // Active locked 1D strip model (null while searching).
     private var lockedModel: StripModel? = null
+
+    private val effectiveExpectedLaneCount: Int?
+        get() = manualLaneCount ?: expectedLaneCount
+
+    private val isManualSingleLane: Boolean
+        get() = manualLaneCount == 1
 
     val isLocked: Boolean
         get() = lockedModel != null
@@ -54,14 +68,36 @@ class OpticalStripTracker : BlobDetector {
         discoveryListening = active
     }
 
+    override fun setManualLaneCount(laneCount: Int?) {
+        val normalized = laneCount?.takeIf { it in SUPPORTED_STRIP_COUNTS }
+        if (normalized == manualLaneCount) return
+        manualLaneCount = normalized
+        val current = lockedModel
+        if (normalized != null && current != null) {
+            val compatible = if (normalized == 1) {
+                current.slotCount == 1
+            } else {
+                current.slotCount >= normalized && (current.slotCount % normalized == 0)
+            }
+            if (!compatible) {
+                lockedModel = null
+                gridTracker.resetBackground()
+            }
+        }
+    }
+
     override fun setExpectedLaneCount(laneCount: Int?) {
         val normalized = laneCount?.takeIf { it in SUPPORTED_STRIP_COUNTS }
         if (normalized == expectedLaneCount) return
         expectedLaneCount = normalized
+        val target = effectiveExpectedLaneCount
         val current = lockedModel
-        if (normalized != null && current != null) {
-            val compatiblePhysicalMultiple = current.slotCount >= normalized &&
-                (current.slotCount % normalized == 0)
+        if (target != null && current != null) {
+            val compatiblePhysicalMultiple = if (target == 1 && manualLaneCount == 1) {
+                current.slotCount == 1
+            } else {
+                current.slotCount >= target && (current.slotCount % target == 0)
+            }
             if (!compatiblePhysicalMultiple) {
                 lockedModel = null
                 gridTracker.resetBackground()
@@ -72,18 +108,19 @@ class OpticalStripTracker : BlobDetector {
     override fun onDiscoveryValidated(laneCount: Int, frame: LuminanceFrame): BlobDetectionResult? {
         val normalized = laneCount.takeIf { it in SUPPORTED_STRIP_COUNTS } ?: return null
         expectedLaneCount = normalized
+        val targetLaneCount = manualLaneCount ?: normalized
 
-        if (normalized == 1) {
+        if (targetLaneCount == 1) {
             // 1-lane monochrome: collapse any provisional multi-LED lock (e.g. 8 of 15 LEDs) OR
             // unlocked single-LED/bulb lamp into a true 1-slot lock wrapping ALL modulating pixels.
             val singleModel = acquisitionEngine.buildSingleLaneModelFromDiscovery(frame)
             if (singleModel != null) {
                 lockedModel = singleModel
-                return lockedTracker.buildLockedResult(frame, singleModel, expectedLaneCount)
+                return lockedTracker.buildLockedResult(frame, singleModel, effectiveExpectedLaneCount, isManualSingleLane)
             }
             val current = lockedModel
             return if (current != null) {
-                lockedTracker.buildLockedResult(frame, current, expectedLaneCount)
+                lockedTracker.buildLockedResult(frame, current, effectiveExpectedLaneCount, isManualSingleLane)
             } else {
                 null
             }
@@ -93,13 +130,13 @@ class OpticalStripTracker : BlobDetector {
         // compatible multiple (M = k * N) AND its slots are actively modulating in the discovery
         // map; otherwise immediately build an exact N-lane lock from the fresh discovery HIGH map.
         val current = lockedModel
-        if (current != null && current.slotCount >= normalized && (current.slotCount % normalized == 0)) {
+        if (current != null && current.slotCount >= targetLaneCount && (current.slotCount % targetLaneCount == 0)) {
             if (!gridTracker.hasFreshHighDiff(frame.timestampNs) || gridTracker.isModelModulatingInDiscovery(current)) {
-                return lockedTracker.buildLockedResult(frame, current, expectedLaneCount)
+                return lockedTracker.buildLockedResult(frame, current, effectiveExpectedLaneCount, isManualSingleLane)
             }
         }
 
-        val multiModel = acquisitionEngine.buildMultiLaneModelFromDiscovery(normalized, frame)
+        val multiModel = acquisitionEngine.buildMultiLaneModelFromDiscovery(targetLaneCount, frame)
         if (multiModel != null) {
             if (gridTracker.hasFreshHighDiff(frame.timestampNs)) {
                 val valley = gridTracker.measureGridInterSlotValleyRatio(multiModel, gridTracker.lastHighDiffGrid)
@@ -111,7 +148,7 @@ class OpticalStripTracker : BlobDetector {
                 }
             }
             lockedModel = multiModel
-            return lockedTracker.buildLockedResult(frame, multiModel, expectedLaneCount)
+            return lockedTracker.buildLockedResult(frame, multiModel, effectiveExpectedLaneCount, isManualSingleLane)
         }
 
         // If we had an incompatible or non-modulating lock and couldn't build a replacement yet,
@@ -119,11 +156,11 @@ class OpticalStripTracker : BlobDetector {
         val misalignedCurrent = current != null &&
             gridTracker.hasFreshHighDiff(frame.timestampNs) &&
             !gridTracker.isModelModulatingInDiscovery(current)
-        if (current != null && (current.slotCount < normalized || current.slotCount % normalized != 0 || misalignedCurrent)) {
+        if (current != null && (current.slotCount < targetLaneCount || current.slotCount % targetLaneCount != 0 || misalignedCurrent)) {
             lockedModel = null
             gridTracker.resetBackground()
         }
-        return lockedModel?.let { lockedTracker.buildLockedResult(frame, it, expectedLaneCount) }
+        return lockedModel?.let { lockedTracker.buildLockedResult(frame, it, effectiveExpectedLaneCount, isManualSingleLane) }
     }
 
     override fun detect(frame: LuminanceFrame): BlobDetectionResult {
@@ -131,19 +168,37 @@ class OpticalStripTracker : BlobDetector {
             return BlobDetectionResult.NotDetected
         }
 
+        val manualMono = isManualSingleLane
         // Keep the lightweight (~160x120) per-cell modulation grid live on every frame so locked
         // tracking always distinguishes true flickering sources from nearby static high brightnesses.
-        gridTracker.updateModulationGrid(frame)
+        gridTracker.updateModulationGrid(
+            frame = frame,
+            wideModulationMaxFraction = if (manualMono) {
+                WIDE_MODULATION_MAX_FRAC_MANUAL_SINGLE
+            } else {
+                WIDE_MODULATION_MAX_FRAC_DEFAULT
+            },
+        )
 
         val current = lockedModel
         if (current != null) {
-            val stillValid = lockedTracker.trackLockedStrip(frame, current, discoveryListening)
+            val stillValid = lockedTracker.trackLockedStrip(
+                frame = frame,
+                model = current,
+                discoveryListening = discoveryListening,
+                manualSingleLane = manualMono,
+            )
             if (stillValid) {
                 if (discoveryListening) {
                     val staticDurationNs = frame.timestampNs - current.lastModulatedTimestampNs
+                    val minFlickerEdges = if (manualMono) {
+                        MIN_MANUAL_SINGLE_LANE_FLICKER_EDGES
+                    } else {
+                        MIN_FLICKER_EDGES_TO_LOCK
+                    }
                     val activeFlickerElsewhere =
                         staticDurationNs >= STATIC_LOCK_YIELD_TO_FLICKER_NS &&
-                            gridTracker.localizedFlickerEdges >= MIN_FLICKER_EDGES_TO_LOCK &&
+                            gridTracker.localizedFlickerEdges >= minFlickerEdges &&
                             gridTracker.hasFreshHighDiff(frame.timestampNs) &&
                             !gridTracker.isModelModulatingInDiscovery(current)
                     var deadSlots = 0
@@ -159,7 +214,15 @@ class OpticalStripTracker : BlobDetector {
                         deadSlots > allowedDeadSlots &&
                         (staticDurationNs < DEAD_SLOT_EVICT_NS ||
                             (gridTracker.hasFreshHighDiff(frame.timestampNs) && !gridTracker.isModelModulatingInDiscovery(current)))
-                    val idleStaticExpired = staticDurationNs >= STATIC_LOCK_IDLE_TIMEOUT_NS
+                    // When a 1-lane lamp is dark (OFF), allow the extended 1-lane dark hold
+                    // window before evicting so pauses between bursts don't drop tracking;
+                    // lamps stuck solid ON still expire after STATIC_LOCK_IDLE_TIMEOUT_NS.
+                    val idleTimeoutNs = if (current.slotCount == 1 && !current.slotLit[0]) {
+                        if (manualMono) MANUAL_SINGLE_LANE_LOCK_DARK_TIMEOUT_NS else SINGLE_LANE_LOCK_DARK_TIMEOUT_NS
+                    } else {
+                        STATIC_LOCK_IDLE_TIMEOUT_NS
+                    }
+                    val idleStaticExpired = staticDurationNs >= idleTimeoutNs
                     if (activeFlickerElsewhere || hasDeadSlotWhileActive || idleStaticExpired) {
                         lockedModel = null
                         if (activeFlickerElsewhere) {
@@ -167,23 +230,27 @@ class OpticalStripTracker : BlobDetector {
                         }
                         gridTracker.resetBackground()
                     } else {
-                        return lockedTracker.buildLockedResult(frame, current, expectedLaneCount)
+                        return lockedTracker.buildLockedResult(frame, current, effectiveExpectedLaneCount, manualMono)
                     }
                 } else {
-                    return lockedTracker.buildLockedResult(frame, current, expectedLaneCount)
+                    return lockedTracker.buildLockedResult(frame, current, effectiveExpectedLaneCount, manualMono)
                 }
             } else {
-                // Lost lock (e.g., strip moved off-screen or dark > 1.4s) -> return to searching
+                // Lost lock (e.g., strip moved off-screen or dark > timeout) -> return to searching
                 lockedModel = null
                 gridTracker.resetBackground()
             }
         }
 
         // SEARCHING mode: acquire ONLY on temporal modulation / flickers (never static brightness).
-        val acquired = acquisitionEngine.searchForStrip(frame, expectedLaneCount)
+        val acquired = acquisitionEngine.searchForStrip(
+            frame = frame,
+            expectedLaneCount = effectiveExpectedLaneCount,
+            manualSingleLane = manualMono,
+        )
         if (acquired != null) {
             lockedModel = acquired
-            return lockedTracker.buildLockedResult(frame, acquired, expectedLaneCount)
+            return lockedTracker.buildLockedResult(frame, acquired, effectiveExpectedLaneCount, manualMono)
         }
 
         return BlobDetectionResult.NotDetected

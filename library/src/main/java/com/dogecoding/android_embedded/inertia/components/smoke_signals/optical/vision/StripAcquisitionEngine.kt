@@ -8,6 +8,7 @@ import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.MIN_FLASH_DIFF
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.MIN_FLICKER_EDGES_TO_LOCK
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.MIN_LOCK_SLOT_CONTRAST
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.MIN_MANUAL_SINGLE_LANE_FLICKER_EDGES
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.MIN_MOD_SPAN
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.MIN_PEDESTAL_SLOT_CONTRAST
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.MIN_PEDESTAL_TRACK_CONTRAST
@@ -35,17 +36,21 @@ internal class StripAcquisitionEngine(
     private val grid: ModulationGridTracker,
 ) {
 
-    fun searchForStrip(frame: LuminanceFrame, expectedLaneCount: Int?): StripModel? {
+    fun searchForStrip(
+        frame: LuminanceFrame,
+        expectedLaneCount: Int?,
+        manualSingleLane: Boolean = false,
+    ): StripModel? {
         val diffSummary = grid.updateFlashDiff(frame)
             // Never lock on static frame 0; only allow immediate acquisition if a localized
             // flicker was already confirmed in the persistent modulation grid (e.g. after evicting
             // a stale static lock in favor of an actively flickering lamp elsewhere).
-            ?: return acquireConfirmedLocalizedFlicker(frame, expectedLaneCount)
+            ?: return acquireConfirmedLocalizedFlicker(frame, expectedLaneCount, manualSingleLane)
 
         // If 1-lane monochrome mode is already expected, acquire directly onto the flickering
         // source as a 1-slot cutout instead of provisionally locking onto a multi-LED subset.
         if (expectedLaneCount == 1) {
-            return acquireConfirmedLocalizedFlicker(frame, expectedLaneCount)
+            return acquireConfirmedLocalizedFlicker(frame, expectedLaneCount, manualSingleLane)
         }
 
         val step = grid.gridStep
@@ -96,7 +101,7 @@ internal class StripAcquisitionEngine(
         // (1-LED bulb, 2-LED strip, 15-LED monochrome strip, or multi-LED strip entered mid-HIGH)
         // from the pure temporal modulation map once a genuine in-phase flicker cycle is confirmed.
         // Static high-brightness room lights and reflections produce zero modulation and are ignored.
-        return acquireConfirmedLocalizedFlicker(frame, expectedLaneCount)
+        return acquireConfirmedLocalizedFlicker(frame, expectedLaneCount, manualSingleLane)
     }
 
     fun buildSingleLaneModelFromDiscovery(frame: LuminanceFrame): StripModel? {
@@ -308,8 +313,14 @@ internal class StripAcquisitionEngine(
     private fun acquireConfirmedLocalizedFlicker(
         frame: LuminanceFrame,
         expectedLaneCount: Int?,
+        manualSingleLane: Boolean = false,
     ): StripModel? {
-        if (grid.localizedFlickerEdges < MIN_FLICKER_EDGES_TO_LOCK || !grid.hasFreshHighDiff(frame.timestampNs)) {
+        val minEdges = if (manualSingleLane) {
+            MIN_MANUAL_SINGLE_LANE_FLICKER_EDGES
+        } else {
+            MIN_FLICKER_EDGES_TO_LOCK
+        }
+        if (grid.localizedFlickerEdges < minEdges || !grid.hasFreshHighDiff(frame.timestampNs)) {
             return null
         }
         val explicitMulti = expectedLaneCount?.takeIf { it >= 2 }

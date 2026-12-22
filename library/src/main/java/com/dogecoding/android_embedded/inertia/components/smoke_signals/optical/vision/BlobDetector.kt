@@ -40,6 +40,12 @@ interface BlobDetector {
     fun setExpectedLaneCount(laneCount: Int?) = Unit
 
     /**
+     * Optional user-selected fixed lane count (`1, 2, 4, 8, 16, 32, 64`), or `null` for automatic
+     * strip-count detection. Persists across [reset] and discovery retries until changed.
+     */
+    fun setManualLaneCount(laneCount: Int?) = Unit
+
+    /**
      * Normalized (`0f..1f`) full-frame discovery brightness derived from actively modulating
      * lamp pixels anywhere in the viewport, or `null` when no compact modulating source is seen.
      */

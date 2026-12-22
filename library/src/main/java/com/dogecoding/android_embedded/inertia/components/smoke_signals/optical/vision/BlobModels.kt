@@ -32,6 +32,36 @@ enum class DetectedBitDirection(val label: String) {
 }
 
 /**
+ * Controls how the optical strip tracker selects the target lane/strip count:
+ * - [AUTO]: automatically detects strip/lane count (`1, 2, 4, 8, 16, 32, 64`) from temporal
+ *   flashes and Discovery v1 descriptors (default).
+ * - [LANES_1]..[LANES_64]: pins the tracker to a fixed lane count (`1x`, `2x`, `4x`, `8x`,
+ *   `16x`, `32x`, `64x`). In [LANES_1] mode, single-lane tracking uses relaxed position
+ *   tolerance, longer LED-OFF hold, gyro motion prediction, and wider modulating-source
+ *   re-anchoring.
+ */
+enum class LaneCountMode(
+    val laneCount: Int?,
+    val shortLabel: String,
+    val displayName: String,
+) {
+    AUTO(null, "Auto", "Auto"),
+    LANES_1(1, "1x", "1x (Mono)"),
+    LANES_2(2, "2x", "2x"),
+    LANES_4(4, "4x", "4x"),
+    LANES_8(8, "8x", "8x"),
+    LANES_16(16, "16x", "16x"),
+    LANES_32(32, "32x", "32x"),
+    LANES_64(64, "64x", "64x"),
+    ;
+
+    companion object {
+        fun fromLaneCount(laneCount: Int?): LaneCountMode =
+            entries.firstOrNull { it.laneCount == laneCount } ?: AUTO
+    }
+}
+
+/**
  * Current state of the 1D optical strip auto-tracker.
  */
 enum class TrackingStatus(val label: String) {

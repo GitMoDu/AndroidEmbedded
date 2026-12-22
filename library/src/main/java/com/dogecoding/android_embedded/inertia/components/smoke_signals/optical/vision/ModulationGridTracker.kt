@@ -7,7 +7,9 @@ import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.MIN_MOD_SPAN
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.MOD_ENVELOPE_TAU_MS
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.MOD_IDLE_RESET_NS
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.WIDE_MODULATION_MAX_FRAC_DEFAULT
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
@@ -62,6 +64,8 @@ internal class ModulationGridTracker {
     private var localizedFlickerLastEdgeNs = 0L
     var lastGlobalDiscoveryBrightness: Float? = null
         private set
+    var lastFrameWasWideOpposingMotionWake: Boolean = false
+        private set
 
     fun reset() {
         bgFramesInitialized = 0
@@ -74,6 +78,7 @@ internal class ModulationGridTracker {
         localizedFlickerEdges = 0
         localizedFlickerLastEdgeNs = 0L
         lastGlobalDiscoveryBrightness = null
+        lastFrameWasWideOpposingMotionWake = false
     }
 
     fun resetBackground() {
@@ -107,8 +112,12 @@ internal class ModulationGridTracker {
      * count, or current lock state. Also snapshots [lastHighDiffGrid] on crisp HIGH discovery
      * frames so validated discovery locks can snap onto the exact lane layout immediately.
      */
-    fun updateModulationGrid(frame: LuminanceFrame) {
+    fun updateModulationGrid(
+        frame: LuminanceFrame,
+        wideModulationMaxFraction: Float = WIDE_MODULATION_MAX_FRAC_DEFAULT,
+    ) {
         ensureGridBuffers(frame.uprightWidth, frame.uprightHeight)
+        lastFrameWasWideOpposingMotionWake = false
 
         val step = gridStep
         val w = gridW
@@ -200,9 +209,13 @@ internal class ModulationGridTracker {
             return
         }
 
-        val isWideModulation = modCellCount > (size * 0.38f).toInt()
+        val isWideModulation = modCellCount > (size * wideModulationMaxFraction).toInt()
         val maxMove = max(posDeltaCells, negDeltaCells)
         val minMove = min(posDeltaCells, negDeltaCells)
+        val hasWideOpposingWake = (posDeltaCells + negDeltaCells) > (size * 0.14f).toInt() &&
+            minMove > max(4, maxMove / 4)
+        lastFrameWasWideOpposingMotionWake = hasWideOpposingWake ||
+            (isWideModulation && maxMove > 0 && minMove > max(4, maxMove / 6))
         if (isWideModulation) {
             // Reject whole-scene camera pans (opposing bright + dark wakes), while allowing
             // close-up full-frame lamps whose pixels modulate unidirectionally in phase.
@@ -418,6 +431,101 @@ internal class ModulationGridTracker {
         val s01 = modMaxGrid[i01] - modMinGrid[i01]
         val s11 = modMaxGrid[i11] - modMinGrid[i11]
         return max(max(s00, s10), max(s01, s11)).coerceAtLeast(0f)
+    }
+
+    /**
+     * Searches the downsampled modulation grid within [maxDistPx] of `(refX, refY)` for the
+     * strongest nearby actively modulating bright cell cluster, writing its upright pixel
+     * coordinates into `[outXy[0], outXy[1]]`.
+     *
+     * Static bright distractors have `modSpan < minModSpan` and are excluded, and whole-scene
+     * camera pans ([lastFrameWasWideOpposingMotionWake]) are ignored.
+     */
+    fun findNearestModulatingBrightPeak(
+        refX: Float,
+        refY: Float,
+        maxDistPx: Float,
+        minModSpan: Float,
+        minBrightExcess: Float,
+        outXy: FloatArray,
+    ): Boolean {
+        if (!modInitialized || gridW <= 0 || gridH <= 0 || lastFrameWasWideOpposingMotionWake) {
+            return false
+        }
+        val step = gridStep.toFloat()
+        val refGx = refX / step
+        val refGy = refY / step
+        val maxDistGrid = (maxDistPx / step).coerceAtLeast(1f)
+        val maxDistGridSq = maxDistGrid * maxDistGrid
+        val gxMin = (refGx - maxDistGrid).toInt().coerceIn(0, gridW - 1)
+        val gxMax = (refGx + maxDistGrid).toInt().coerceIn(0, gridW - 1)
+        val gyMin = (refGy - maxDistGrid).toInt().coerceIn(0, gridH - 1)
+        val gyMax = (refGy + maxDistGrid).toInt().coerceIn(0, gridH - 1)
+
+        val distScalePx = max(40f, maxDistPx * 0.35f)
+        var bestScore = 0f
+        var bestGx = -1
+        var bestGy = -1
+
+        for (gy in gyMin..gyMax) {
+            val dyG = gy - refGy
+            val dySq = dyG * dyG
+            val row = gy * gridW
+            for (gx in gxMin..gxMax) {
+                val dxG = gx - refGx
+                val dSq = dxG * dxG + dySq
+                if (dSq > maxDistGridSq) continue
+                val idx = row + gx
+                val lo = modMinGrid[idx]
+                val hi = modMaxGrid[idx]
+                val span = hi - lo
+                if (span < minModSpan) continue
+                val excess = rawGrid[idx] - lo
+                if (excess < minBrightExcess || excess < span * 0.45f) continue
+                val distPx = hypot(dxG.toDouble(), dyG.toDouble()).toFloat() * step
+                val score = excess / (1f + distPx / distScalePx)
+                if (score > bestScore) {
+                    bestScore = score
+                    bestGx = gx
+                    bestGy = gy
+                }
+            }
+        }
+
+        if (bestGx < 0 || bestGy < 0) return false
+
+        // Refine to a 5x5 modulation-weighted centroid around the winning peak cell.
+        val cxMin = (bestGx - 2).coerceAtLeast(0)
+        val cxMax = (bestGx + 2).coerceAtMost(gridW - 1)
+        val cyMin = (bestGy - 2).coerceAtLeast(0)
+        val cyMax = (bestGy + 2).coerceAtMost(gridH - 1)
+        val minLocalSpan = minModSpan * 0.70f
+        val minLocalExcess = minBrightExcess * 0.55f
+        var wSum = 0f
+        var xSum = 0f
+        var ySum = 0f
+        for (gy in cyMin..cyMax) {
+            val row = gy * gridW
+            for (gx in cxMin..cxMax) {
+                val idx = row + gx
+                val lo = modMinGrid[idx]
+                val span = modMaxGrid[idx] - lo
+                if (span < minLocalSpan) continue
+                val excess = rawGrid[idx] - lo
+                if (excess < minLocalExcess) continue
+                wSum += excess
+                xSum += gx * excess
+                ySum += gy * excess
+            }
+        }
+        if (wSum > 0f) {
+            outXy[0] = (xSum / wSum) * step
+            outXy[1] = (ySum / wSum) * step
+        } else {
+            outXy[0] = bestGx * step
+            outXy[1] = bestGy * step
+        }
+        return true
     }
 
     fun sampleModMinAt(ux: Float, uy: Float): Float {
