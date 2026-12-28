@@ -4,10 +4,12 @@ import com.dogecoding.android_embedded.inertia.components.ahrs.log.AhrsLogFormat
 import com.dogecoding.android_embedded.inertia.components.ahrs.reefwing.log.ReefwingAhrsLogFormatter
 import com.dogecoding.android_embedded.inertia.components.ahrs.xio.log.XioAhrsLogFormatter
 import com.dogecoding.android_embedded.inertia.components.boot_counter.log.BootCounterLogFormatter
+import com.dogecoding.android_embedded.inertia.components.clock.log.ClockLogFormatter
 import com.dogecoding.android_embedded.inertia.components.light.log.LightLogFormatter
 import com.dogecoding.android_embedded.inertia.components.link.log.LinkLogFormatter
 import com.dogecoding.android_embedded.inertia.components.log.format.LogFormatter
 import com.dogecoding.android_embedded.inertia.components.log.log.LogMetaFormatter
+import com.dogecoding.android_embedded.inertia.components.odometry.log.OdometryLogFormatter
 import com.dogecoding.android_embedded.inertia.components.power_train.log.PowerTrainLogFormatter
 import com.dogecoding.android_embedded.inertia.components.power_train.pwm.log.PwmLogFormatter
 import com.dogecoding.android_embedded.inertia.components.power_train.pwm_actuator.log.PwmActuatorLogFormatter
@@ -31,15 +33,22 @@ import com.dogecoding.android_embedded.inertia.drivers.uart.vg6328A.log.Vg6328aL
 
 object InertiaLogFormatter {
 
+    private var registered = false
+
     /**
-     * Registers all standard Inertia library log formatters.
+     * Registers all standard Inertia library log formatters. Safe to call multiple times.
      */
     fun registerAll() {
+        if (registered) return
+        registered = true
+
         // --- Components ---
 
-        // Log meta.
+        // Log meta, clock & odometry.
         LogFormatter.registerFormatter(LogMetaFormatter())
         LogFormatter.registerFormatter(BootCounterLogFormatter())
+        LogFormatter.registerFormatter(ClockLogFormatter())
+        LogFormatter.registerFormatter(OdometryLogFormatter())
 
         // Link
         LogFormatter.registerFormatter(LinkLogFormatter())
