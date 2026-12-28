@@ -8,6 +8,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.fragment.app.Fragment
+import com.dogecoding.android_embedded.inertia.components.log.InertiaLogFormatter
 
 /**
  * Single-Activity host for the AndroidEmbedded sample showcase.
@@ -24,6 +25,7 @@ class MainActivity : AppCompatActivity(), SampleHost {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        InertiaLogFormatter.registerAll()
         window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES

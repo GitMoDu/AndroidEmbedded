@@ -5,6 +5,9 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Typeface
 import android.os.Bundle
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.LayoutInflater
@@ -21,6 +24,11 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.dogecoding.android_embedded.R as LibraryR
 import com.dogecoding.android_embedded.inertia.components.compact_field_stream.CompactFieldStreamDocument
+import com.dogecoding.android_embedded.inertia.components.compact_field_stream.documents.CfsErrorReport
+import com.dogecoding.android_embedded.inertia.components.log.InertiaLogFormatter
+import com.dogecoding.android_embedded.inertia.components.log.format.LogFormatter
+import com.dogecoding.android_embedded.inertia.components.log.model.LogEntry
+import com.dogecoding.android_embedded.inertia.components.log.model.LogType
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.protocol.CapturedOpticalPacket
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.ui.OpticalScannerConfig
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.ui.OpticalScannerFragment
@@ -35,9 +43,19 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+enum class SamplePacketSeverity {
+    NORMAL,
+    WARNING,
+    ERROR,
+}
+
 data class SamplePacketUiState(
     val headerText: String = "",
+    val badgeText: String? = null,
+    val logEntriesText: CharSequence? = null,
     val detailsText: String = "",
+    val copyText: String = "",
+    val severity: SamplePacketSeverity = SamplePacketSeverity.NORMAL,
     val isVisible: Boolean = false,
 )
 
@@ -46,10 +64,21 @@ class SamplePacketInspectorViewModel : ViewModel() {
     private val _packetState = MutableStateFlow(SamplePacketUiState())
     val packetState: StateFlow<SamplePacketUiState> = _packetState.asStateFlow()
 
-    fun showPacket(headerText: String, detailsText: String) {
+    fun showPacket(
+        headerText: String,
+        badgeText: String?,
+        logEntriesText: CharSequence?,
+        detailsText: String,
+        copyText: String,
+        severity: SamplePacketSeverity,
+    ) {
         _packetState.value = SamplePacketUiState(
             headerText = headerText,
+            badgeText = badgeText,
+            logEntriesText = logEntriesText,
             detailsText = detailsText,
+            copyText = copyText,
+            severity = severity,
             isVisible = true,
         )
     }
@@ -63,8 +92,9 @@ class SamplePacketInspectorViewModel : ViewModel() {
  * Sample firmware-bench scanner built on top of [OpticalScannerFragment].
  *
  * Adds a raw Layer 1 packet inspector card (Fletcher-16 wire metadata, auto-parsed
- * [CompactFieldStreamDocument] tree or printable UTF-8, plus selectable hex bytes) and a top-bar
- * `RST` action to clear debug buffers and the packet card.
+ * [CompactFieldStreamDocument] tree with dedicated rendering for [CfsErrorReport] and any CFS
+ * document containing a `LogEntries` field, printable UTF-8, plus selectable hex bytes) and a
+ * top-bar `RST` action to clear debug buffers and the packet card.
  */
 class SampleOpticalScannerFragment : OpticalScannerFragment() {
 
@@ -81,6 +111,11 @@ class SampleOpticalScannerFragment : OpticalScannerFragment() {
         permissionRationale =
             "Camera permission is required to scan SmokeSignals Optical LEDs and screen strips.",
     )
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        InertiaLogFormatter.registerAll()
+    }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
@@ -144,7 +179,7 @@ class SampleOpticalScannerFragment : OpticalScannerFragment() {
             clipboard.setPrimaryClip(
                 ClipData.newPlainText(
                     "SmokeSignals Packet",
-                    "${state.headerText}\n${state.detailsText}",
+                    state.copyText,
                 ),
             )
             Toast.makeText(requireContext(), "Packet copied to clipboard", Toast.LENGTH_SHORT).show()
@@ -158,6 +193,7 @@ class SampleOpticalScannerFragment : OpticalScannerFragment() {
         packet: CapturedOpticalPacket,
         captureSequence: Long,
     ) {
+        val ctx = requireContext()
         val ts = timeFormat.format(Date(packet.capturedAtEpochMs))
         val fletcher16 = if (packet.rawFrameBytes.size >= 2) {
             val n = packet.rawFrameBytes.size
@@ -178,6 +214,14 @@ class SampleOpticalScannerFragment : OpticalScannerFragment() {
             if (packet.linkCrcValid) "OK" else "FAIL",
         )
 
+        var badgeText: String? = null
+        var logEntriesText: CharSequence? = null
+        var severity = if (packet.linkCrcValid) {
+            SamplePacketSeverity.NORMAL
+        } else {
+            SamplePacketSeverity.ERROR
+        }
+
         val details = buildString {
             append(
                 String.format(
@@ -197,7 +241,27 @@ class SampleOpticalScannerFragment : OpticalScannerFragment() {
             } else {
                 when (val cfs = CompactFieldStreamDocument.parse(payload)) {
                     is CompactFieldStreamDocument.ParseResult.Valid -> {
-                        append('\n').append(cfs.document.formatPretty())
+                        val doc = cfs.document
+                        val errorReport = CfsErrorReport.fromDocument(doc)
+                        val logEntries = errorReport?.entries ?: doc.collectLogEntries()
+
+                        if (errorReport != null) {
+                            badgeText = buildErrorReportBadge(errorReport)
+                            logEntriesText = formatHudLogEntries(ctx, logEntries)
+                            severity = SamplePacketSeverity.ERROR
+                        } else if (logEntries.isNotEmpty()) {
+                            badgeText = "CFS LOG ENTRIES (${logEntries.size})"
+                            logEntriesText = formatHudLogEntries(ctx, logEntries)
+                            severity = maxSeverityOf(severity, logEntries)
+                        }
+
+                        append('\n').append(
+                            doc.formatPretty(
+                                logEntryFormatter = { entry ->
+                                    LogFormatter.formatLogEntryText(ctx, entry)
+                                },
+                            ),
+                        )
                     }
 
                     is CompactFieldStreamDocument.ParseResult.Invalid -> Unit
@@ -206,7 +270,21 @@ class SampleOpticalScannerFragment : OpticalScannerFragment() {
             append("\nhex: ").append(formatHex(payload))
         }
 
-        inspectorViewModel.showPacket(headerText = header, detailsText = details)
+        val copyText = buildString {
+            append(header)
+            badgeText?.let { append('\n').append(it) }
+            logEntriesText?.let { append('\n').append(it) }
+            append('\n').append(details)
+        }
+
+        inspectorViewModel.showPacket(
+            headerText = header,
+            badgeText = badgeText,
+            logEntriesText = logEntriesText,
+            detailsText = details,
+            copyText = copyText,
+            severity = severity,
+        )
     }
 
     override fun onDestroyView() {
@@ -217,13 +295,86 @@ class SampleOpticalScannerFragment : OpticalScannerFragment() {
     private fun renderPacketCard(state: SamplePacketUiState) {
         val cardBinding = packetCardBinding ?: return
         if (state.isVisible) {
+            val ctx = cardBinding.root.context
+            val accentColorRes = when (state.severity) {
+                SamplePacketSeverity.ERROR -> LibraryR.color.optical_scanner_accent_coral
+                SamplePacketSeverity.WARNING -> LibraryR.color.optical_scanner_accent_amber
+                SamplePacketSeverity.NORMAL -> LibraryR.color.optical_scanner_accent_green
+            }
+            val accentColor = ContextCompat.getColor(ctx, accentColorRes)
+
+            cardBinding.cardPacketInspector.strokeColor = accentColor
+            cardBinding.tvPacketSummaryHeader.setTextColor(accentColor)
             cardBinding.tvPacketSummaryHeader.text = state.headerText
+
+            if (state.badgeText != null) {
+                cardBinding.tvPacketBadge.setTextColor(accentColor)
+                cardBinding.tvPacketBadge.text = state.badgeText
+                cardBinding.tvPacketBadge.visibility = View.VISIBLE
+            } else {
+                cardBinding.tvPacketBadge.visibility = View.GONE
+            }
+
+            if (state.logEntriesText != null) {
+                cardBinding.tvPacketLogEntries.text = state.logEntriesText
+                cardBinding.tvPacketLogEntries.visibility = View.VISIBLE
+            } else {
+                cardBinding.tvPacketLogEntries.visibility = View.GONE
+            }
+
             cardBinding.tvPacketDetails.text = state.detailsText
             cardBinding.cardPacketInspector.visibility = View.VISIBLE
         } else {
             cardBinding.cardPacketInspector.visibility = View.GONE
         }
         refreshScannerHud()
+    }
+
+    private fun buildErrorReportBadge(report: CfsErrorReport): String = buildString {
+        append("ERROR REPORT")
+        report.deviceId?.let { id ->
+            append(" • Device #").append(id)
+        }
+        report.firmwareVersion?.let { fw ->
+            append(" • v").append(fw)
+        }
+        append(" • ").append(report.entries.size)
+        append(if (report.entries.size == 1) " entry" else " entries")
+    }
+
+    private fun formatHudLogEntries(context: Context, entries: List<LogEntry>): CharSequence {
+        val builder = SpannableStringBuilder()
+        entries.forEachIndexed { index, entry ->
+            if (index > 0) builder.append('\n')
+            val start = builder.length
+            builder.append(LogFormatter.formatLogEntryText(context, entry))
+            val colorRes = when (entry.type) {
+                LogType.Error -> LibraryR.color.optical_scanner_accent_coral
+                LogType.Warning -> LibraryR.color.optical_scanner_accent_amber
+                LogType.Info -> LibraryR.color.optical_scanner_accent_cyan
+                LogType.Debug -> LibraryR.color.optical_scanner_text_secondary
+            }
+            builder.setSpan(
+                ForegroundColorSpan(ContextCompat.getColor(context, colorRes)),
+                start,
+                builder.length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+        }
+        return builder
+    }
+
+    private fun maxSeverityOf(
+        current: SamplePacketSeverity,
+        entries: List<LogEntry>,
+    ): SamplePacketSeverity {
+        if (current == SamplePacketSeverity.ERROR || entries.any { it.type == LogType.Error }) {
+            return SamplePacketSeverity.ERROR
+        }
+        if (current == SamplePacketSeverity.WARNING || entries.any { it.type == LogType.Warning }) {
+            return SamplePacketSeverity.WARNING
+        }
+        return SamplePacketSeverity.NORMAL
     }
 
     private fun isPrintableAscii(bytes: ByteArray): Boolean {

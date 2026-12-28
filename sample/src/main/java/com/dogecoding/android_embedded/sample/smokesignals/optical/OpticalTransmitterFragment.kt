@@ -222,6 +222,7 @@ class OpticalTransmitterFragment : Fragment() {
 
         binding.presetPingButton.setOnClickListener { applyQuickPingPreset() }
         binding.presetCfsButton.setOnClickListener { applyCfsPreset() }
+        binding.presetErrorButton.setOnClickListener { applyErrorReportPreset() }
         binding.presetBannerButton.setOnClickListener { applyBannerPreset() }
         binding.presetHexButton.setOnClickListener { applyHexPreset() }
 
@@ -610,6 +611,7 @@ class OpticalTransmitterFragment : Fragment() {
         binding.physicalFlashSwitch.isEnabled = enabled && canUsePhysicalFlash()
         binding.presetPingButton.isEnabled = enabled
         binding.presetCfsButton.isEnabled = enabled
+        binding.presetErrorButton.isEnabled = enabled
         binding.presetBannerButton.isEnabled = enabled
         binding.presetHexButton.isEnabled = enabled
         binding.payloadModeGroup.isEnabled = enabled
@@ -637,6 +639,15 @@ class OpticalTransmitterFragment : Fragment() {
             mode = PayloadMode.HEX,
             customPayload = OpticalBurstEncoder.formatHex(
                 OpticalBurstEncoder.buildSampleCfsDocumentBytes(),
+            ),
+        )
+    }
+
+    private fun applyErrorReportPreset() {
+        populateFields(
+            mode = PayloadMode.HEX,
+            customPayload = OpticalBurstEncoder.formatHex(
+                OpticalBurstEncoder.buildSampleErrorReportBytes(),
             ),
         )
     }

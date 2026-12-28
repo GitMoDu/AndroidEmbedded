@@ -3,6 +3,11 @@ package com.dogecoding.android_embedded.sample.smokesignals.optical
 import com.dogecoding.android_embedded.inertia.components.compact_field_stream.CfsConcept
 import com.dogecoding.android_embedded.inertia.components.compact_field_stream.CfsNumeric
 import com.dogecoding.android_embedded.inertia.components.compact_field_stream.CompactFieldStreamEncoder
+import com.dogecoding.android_embedded.inertia.components.compact_field_stream.documents.CfsErrorReport
+import com.dogecoding.android_embedded.inertia.components.clock.log.Model as ClockLogModel
+import com.dogecoding.android_embedded.inertia.components.log.model.LogEntry
+import com.dogecoding.android_embedded.inertia.components.log.model.LogType
+import com.dogecoding.android_embedded.inertia.components.odometry.log.Model as OdometryLogModel
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.protocol.DiscoveryProtocol
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.protocol.FourBFiveB
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.protocol.OpticalProfile
@@ -230,6 +235,32 @@ object OpticalBurstEncoder {
         encoder.finish()
         return encoder.toByteArray()
     }
+
+    /**
+     * Builds a sample CompactFieldStream v1 [CfsErrorReport] carrying compact Inertia
+     * [LogEntry] faults (Odometry load failure + Clock read failure) for scanner verification.
+     */
+    fun buildSampleErrorReportBytes(): ByteArray =
+        CfsErrorReport.encode(
+            entries = listOf(
+                LogEntry(
+                    tag = OdometryLogModel.LOG_TAG.toUInt(),
+                    instance = 0u,
+                    type = LogType.Error,
+                    code = OdometryLogModel.OdometryErrorEnum.LoadFailed.code.toUByte(),
+                    value = 0u,
+                ),
+                LogEntry(
+                    tag = ClockLogModel.LOG_TAG.toUInt(),
+                    instance = 0u,
+                    type = LogType.Error,
+                    code = ClockLogModel.ClockResultEnum.ReadFailed.code.toUByte(),
+                    value = 0u,
+                ),
+            ),
+            deviceId = 42u,
+            firmwareVersion = CfsErrorReport.FirmwareVersion(1uL, 0uL, 0uL),
+        )
 
     /**
      * Wraps an opaque Layer 1 payload into a SmokeSignals Optical v1 frame `[payload][Fletcher-16 LE]`

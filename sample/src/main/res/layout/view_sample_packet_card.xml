@@ -70,21 +70,55 @@
                 android:textSize="14sp" />
         </LinearLayout>
 
+        <TextView
+            android:id="@+id/tv_packet_badge"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:fontFamily="monospace"
+            android:textColor="@color/optical_scanner_accent_coral"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:visibility="gone"
+            tools:text="ERROR REPORT • Device #42 • v1.0.0 • 2 entries"
+            tools:visibility="visible" />
+
         <ScrollView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:maxHeight="150dp">
+            android:maxHeight="210dp">
 
-            <TextView
-                android:id="@+id/tv_packet_details"
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:fontFamily="monospace"
-                android:textColor="@color/optical_scanner_text_primary"
-                android:textIsSelectable="true"
-                android:textSize="11sp"
-                tools:text="profile=1-Lane (0x00)\nhex: DE AD BE EF" />
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tv_packet_log_entries"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="6dp"
+                    android:background="@color/optical_scanner_surface_elevated"
+                    android:fontFamily="monospace"
+                    android:padding="8dp"
+                    android:textColor="@color/optical_scanner_text_primary"
+                    android:textIsSelectable="true"
+                    android:textSize="11sp"
+                    android:visibility="gone"
+                    tools:text="[ERROR] [Odometry] Load failed"
+                    tools:visibility="visible" />
+
+                <TextView
+                    android:id="@+id/tv_packet_details"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:textColor="@color/optical_scanner_text_primary"
+                    android:textIsSelectable="true"
+                    android:textSize="11sp"
+                    tools:text="profile=1-Lane (0x00)\nhex: DE AD BE EF" />
+            </LinearLayout>
         </ScrollView>
     </LinearLayout>
 </com.google.android.material.card.MaterialCardView>

@@ -47,6 +47,7 @@
     <string name="tx_packet_composer">SmokeSignals Optical v1 Payload</string>
     <string name="tx_preset_ping">Ping</string>
     <string name="tx_preset_cfs">CFS</string>
+    <string name="tx_preset_error">Error</string>
     <string name="tx_preset_banner">Banner</string>
     <string name="tx_preset_hex">Hex</string>
     <string name="tx_payload_mode_label">Layer 1 Payload Format</string>

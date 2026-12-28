@@ -419,6 +419,18 @@
                                 android:textSize="11sp" />
 
                             <com.google.android.material.button.MaterialButton
+                                android:id="@+id/presetErrorButton"
+                                style="@style/Widget.Material3.Button.OutlinedButton"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_marginEnd="6dp"
+                                android:layout_weight="1"
+                                android:paddingHorizontal="6dp"
+                                android:text="@string/tx_preset_error"
+                                android:textColor="@color/optical_scanner_accent_coral"
+                                android:textSize="11sp" />
+
+                            <com.google.android.material.button.MaterialButton
                                 android:id="@+id/presetBannerButton"
                                 style="@style/Widget.Material3.Button.OutlinedButton"
                                 android:layout_width="0dp"
