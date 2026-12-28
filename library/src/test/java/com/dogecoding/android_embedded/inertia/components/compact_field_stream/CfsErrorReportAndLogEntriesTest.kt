@@ -132,14 +132,27 @@ class CfsErrorReportAndLogEntriesTest {
         )
 
         val firmware = CfsErrorReport.FirmwareVersion(1uL, 2uL, 3uL)
-        val wire = CfsErrorReport.encode(entries = entries, deviceId = 42u, firmwareVersion = firmware)
-        // Matches C++ ErrorReportWithDeviceFirmwareAndMultipleEntries test: 55 bytes exact.
-        assertEquals(55, wire.size)
+        val errorInfo = CfsErrorReport.ErrorInfo.of(
+            boot = CfsErrorReport.BootError.ODOMETRY_FAILED,
+            reset = CfsErrorReport.ResetCause.BROWN_OUT,
+        )
+        val wire = CfsErrorReport.encode(
+            entries = entries,
+            deviceId = 42u,
+            firmwareVersion = firmware,
+            errorInfo = errorInfo,
+        )
+        // Matches C++ ErrorReportWithDeviceAndFirmware test: 68 bytes exact.
+        assertEquals(68, wire.size)
 
         val report = CfsErrorReport.parse(wire)
         assertNotNull(report)
         assertEquals(42L, report!!.deviceId?.toLong())
         assertEquals(firmware, report.firmwareVersion)
+        assertEquals(CfsErrorReport.BootError.ODOMETRY_FAILED, report.errorInfo?.bootError)
+        assertEquals(CfsErrorReport.ResetCause.BROWN_OUT, report.errorInfo?.resetCause)
+        assertEquals("Odometry failed", report.errorInfo?.bootLabel)
+        assertEquals("Brown-out", report.errorInfo?.resetLabel)
         assertEquals(entries, report.entries)
 
         val pretty = report.document.formatPretty(
@@ -151,10 +164,48 @@ class CfsErrorReportAndLogEntriesTest {
                 }
             },
         )
+        assertTrue(pretty.contains("Error {"))
+        assertTrue(pretty.contains("Boot {"))
+        assertTrue(pretty.contains("Reset {"))
         assertTrue(pretty.contains("Log {"))
         assertTrue(pretty.contains("Firmware {"))
         assertTrue(pretty.contains("LogEntries[3]"))
         assertTrue(pretty.contains("[Odometry] Load failed"))
+    }
+
+    @Test
+    fun errorReportBootOnlyWithZeroLogEntriesMatchesExact25ByteWireSize() {
+        val wire = CfsErrorReport.encode(
+            entries = emptyList(),
+            errorInfo = CfsErrorReport.ErrorInfo.of(boot = CfsErrorReport.BootError.CLOCK_INIT_FAILED),
+        )
+        // 1 (ver) + 11 (Id) + 8 (Error { Boot { Code } }) + 5 (Log { LogEntries[0] }) = 25 bytes exact.
+        assertEquals(25, wire.size)
+
+        val report = CfsErrorReport.parse(wire)
+        assertNotNull(report)
+        assertEquals(CfsErrorReport.BootError.CLOCK_INIT_FAILED, report!!.errorInfo?.bootError)
+        assertNull(report.errorInfo?.resetCause)
+        assertTrue(report.entries.isEmpty())
+    }
+
+    @Test
+    fun errorReportPreservesUnknownFutureBootAndResetCodes() {
+        val wire = CfsErrorReport.encode(
+            entries = emptyList(),
+            errorInfo = CfsErrorReport.ErrorInfo(bootCode = 99u, resetCode = 77u),
+        )
+        val report = CfsErrorReport.parse(wire)
+        assertNotNull(report)
+        assertNull(report!!.errorInfo?.bootError)
+        assertNull(report.errorInfo?.resetCause)
+        assertEquals("Boot #99", report.errorInfo?.bootLabel)
+        assertEquals("Reset #77", report.errorInfo?.resetLabel)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun errorReportRejectsZeroEntriesWithoutErrorInfo() {
+        CfsErrorReport.encode(entries = emptyList())
     }
 
     @Test
@@ -200,6 +251,8 @@ class CfsErrorReportAndLogEntriesTest {
             entries = listOf(fault),
             deviceId = 77u,
             firmwareVersion = CfsErrorReport.FirmwareVersion(2uL, 1uL, 0uL),
+            errorInfo = null,
+            errorExtras = emptyList(),
             { enc ->
                 assertEquals(CfsResult.SUCCESS, enc.beginStructure(CfsConcept.HARDWARE))
                 assertEquals(CfsResult.SUCCESS, enc.writeUnsigned(CfsNumeric.CODE, 3uL))
@@ -223,6 +276,7 @@ class CfsErrorReportAndLogEntriesTest {
         assertEquals(77L, report!!.deviceId?.toLong())
         assertEquals(CfsErrorReport.FirmwareVersion(2uL, 1uL, 0uL), report.firmwareVersion)
         assertEquals(listOf(fault), report.entries)
+        assertTrue(report.errorExtraChildren.isEmpty())
         assertEquals(3, report.extraChildren.size)
 
         val hw = report.findExtraStructure(CfsConcept.HARDWARE)
@@ -238,6 +292,94 @@ class CfsErrorReportAndLogEntriesTest {
         val customNumerics = custom!!.children.filterIsInstance<CompactFieldStreamDocument.CfsNode.Numeric>()
         assertEquals(300L, customNumerics.first { it.code == fieldA }.asUnsigned()?.toLong())
         assertEquals(-42L, customNumerics.first { it.code == fieldB }.asSigned())
+    }
+
+    @Test
+    fun errorReportSupportsErrorSectionExtensionsWithoutBootResetOrLogs() {
+        val consumerFaultConceptId = CfsWireBand.CONSUMER_CONCEPT_BEGIN + 2uL
+
+        val wire = CfsErrorReport.encode(
+            entries = emptyList(),
+            errorInfo = null,
+            errorExtras = listOf(
+                CfsErrorReport.Extension { enc ->
+                    assertEquals(CfsResult.SUCCESS, enc.beginStructure(CfsConcept.HARDWARE))
+                    assertEquals(CfsResult.SUCCESS, enc.writeUnsigned(CfsNumeric.CODE, 5uL))
+                    assertEquals(CfsResult.SUCCESS, enc.endStructure())
+                },
+                CfsErrorReport.Extension { enc ->
+                    assertEquals(CfsResult.SUCCESS, enc.beginStructure(consumerFaultConceptId))
+                    assertEquals(CfsResult.SUCCESS, enc.writeUnsigned(200, 0x2AuL))
+                    assertEquals(CfsResult.SUCCESS, enc.endStructure())
+                },
+            ),
+        )
+
+        val report = CfsErrorReport.parse(wire)
+        assertNotNull(report)
+        assertNull(report!!.errorInfo)
+        assertTrue(report.entries.isEmpty())
+        assertTrue(report.extraChildren.isEmpty())
+        assertEquals(2, report.errorExtraChildren.size)
+
+        val hwFault = report.findErrorExtraStructure(CfsConcept.HARDWARE)
+        assertNotNull(hwFault)
+        assertEquals(5L, hwFault!!.findFirstNumeric(CfsNumeric.CODE)?.asUnsigned()?.toLong())
+
+        val customFault = report.findErrorExtraStructure(consumerFaultConceptId)
+        assertNotNull(customFault)
+        val faultNumerics = customFault!!.children.filterIsInstance<CompactFieldStreamDocument.CfsNode.Numeric>()
+        assertEquals(0x2AL, faultNumerics.first { it.code == 200 }.asUnsigned()?.toLong())
+    }
+
+    @Test
+    fun errorReportSupportsExtendingBothErrorSectionAndReportRoot() {
+        val fault = LogEntry(
+            tag = OdometryLogModel.LOG_TAG.toUInt(),
+            instance = 0u,
+            type = LogType.Error,
+            code = OdometryLogModel.OdometryErrorEnum.LoadFailed.code.toUByte(),
+            value = 4u,
+        )
+        val consumerConceptId = CfsWireBand.CONSUMER_CONCEPT_BEGIN + 3uL
+
+        val wire = CfsErrorReport.encode(
+            entries = listOf(fault),
+            deviceId = 9u,
+            errorInfo = CfsErrorReport.ErrorInfo.of(reset = CfsErrorReport.ResetCause.WATCHDOG),
+            errorExtras = listOf(
+                CfsErrorReport.Extension { enc ->
+                    assertEquals(CfsResult.SUCCESS, enc.beginStructure(CfsConcept.HARDWARE))
+                    assertEquals(CfsResult.SUCCESS, enc.writeUnsigned(CfsNumeric.CODE, 11uL))
+                    assertEquals(CfsResult.SUCCESS, enc.endStructure())
+                },
+            ),
+            extras = arrayOf(
+                CfsErrorReport.Extension { enc ->
+                    assertEquals(CfsResult.SUCCESS, enc.beginStructure(consumerConceptId))
+                    assertEquals(CfsResult.SUCCESS, enc.writeSigned(201, -99L))
+                    assertEquals(CfsResult.SUCCESS, enc.endStructure())
+                },
+            ),
+        )
+
+        val report = CfsErrorReport.parse(wire)
+        assertNotNull(report)
+        assertEquals(9L, report!!.deviceId?.toLong())
+        assertNull(report.errorInfo?.bootError)
+        assertEquals(CfsErrorReport.ResetCause.WATCHDOG, report.errorInfo?.resetCause)
+        assertEquals(listOf(fault), report.entries)
+
+        assertEquals(1, report.errorExtraChildren.size)
+        val hwFault = report.findErrorExtraStructure(CfsConcept.HARDWARE)
+        assertNotNull(hwFault)
+        assertEquals(11L, hwFault!!.findFirstNumeric(CfsNumeric.CODE)?.asUnsigned()?.toLong())
+
+        assertEquals(1, report.extraChildren.size)
+        val rootExtra = report.findExtraStructure(consumerConceptId)
+        assertNotNull(rootExtra)
+        val rootNumerics = rootExtra!!.children.filterIsInstance<CompactFieldStreamDocument.CfsNode.Numeric>()
+        assertEquals(-99L, rootNumerics.first { it.code == 201 }.asSigned())
     }
 
     @Test
