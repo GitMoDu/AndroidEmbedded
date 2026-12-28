@@ -260,6 +260,10 @@ object OpticalBurstEncoder {
             ),
             deviceId = 42u,
             firmwareVersion = CfsErrorReport.FirmwareVersion(1uL, 0uL, 0uL),
+            errorInfo = CfsErrorReport.ErrorInfo.of(
+                boot = CfsErrorReport.BootError.ODOMETRY_FAILED,
+                reset = CfsErrorReport.ResetCause.BROWN_OUT,
+            ),
         )
 
     /**

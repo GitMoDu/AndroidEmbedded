@@ -247,7 +247,11 @@ class SampleOpticalScannerFragment : OpticalScannerFragment() {
 
                         if (errorReport != null) {
                             badgeText = buildErrorReportBadge(errorReport)
-                            logEntriesText = formatHudLogEntries(ctx, logEntries)
+                            logEntriesText = if (logEntries.isNotEmpty()) {
+                                formatHudLogEntries(ctx, logEntries)
+                            } else {
+                                null
+                            }
                             severity = SamplePacketSeverity.ERROR
                         } else if (logEntries.isNotEmpty()) {
                             badgeText = "CFS LOG ENTRIES (${logEntries.size})"
@@ -332,14 +336,22 @@ class SampleOpticalScannerFragment : OpticalScannerFragment() {
 
     private fun buildErrorReportBadge(report: CfsErrorReport): String = buildString {
         append("ERROR REPORT")
+        report.errorInfo?.bootLabel?.let { boot ->
+            append(" • Boot: ").append(boot)
+        }
+        report.errorInfo?.resetLabel?.let { reset ->
+            append(" • Reset: ").append(reset)
+        }
         report.deviceId?.let { id ->
             append(" • Device #").append(id)
         }
         report.firmwareVersion?.let { fw ->
             append(" • v").append(fw)
         }
-        append(" • ").append(report.entries.size)
-        append(if (report.entries.size == 1) " entry" else " entries")
+        if (report.entries.isNotEmpty()) {
+            append(" • ").append(report.entries.size)
+            append(if (report.entries.size == 1) " entry" else " entries")
+        }
     }
 
     private fun formatHudLogEntries(context: Context, entries: List<LogEntry>): CharSequence {
