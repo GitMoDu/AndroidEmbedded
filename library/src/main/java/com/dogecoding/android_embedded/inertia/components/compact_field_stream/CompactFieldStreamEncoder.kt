@@ -1,5 +1,6 @@
 package com.dogecoding.android_embedded.inertia.components.compact_field_stream
 
+import com.dogecoding.android_embedded.inertia.components.log.model.LogEntry
 import com.dogecoding.android_embedded.micro_primitive.encoding.sleb.Sleb128
 import com.dogecoding.android_embedded.micro_primitive.encoding.uleb.Uleb128
 
@@ -118,6 +119,20 @@ class CompactFieldStreamEncoder(
     fun writeByteArray(bytes: ByteArray): CfsResult =
         writeLengthDelimited(CfsNumeric.BYTE_ARRAY.code, bytes)
 
+    fun writeLogEntries(entries: List<LogEntry>): CfsResult {
+        if (!hasVersion || finished) return CfsResult.INVALID_STATE
+        if (entries.size > MAX_LOG_ENTRIES_PER_FIELD) return CfsResult.VALUE_OUT_OF_RANGE
+        val payload = ByteArray(entries.size * LogEntry.SIZE)
+        for (i in entries.indices) {
+            val encoded = entries[i].toBinary()
+            encoded.copyInto(payload, destinationOffset = i * LogEntry.SIZE)
+        }
+        return writeLengthDelimited(CfsNumeric.LOG_ENTRIES.code, payload)
+    }
+
+    fun writeLogEntry(entry: LogEntry): CfsResult =
+        writeLogEntries(listOf(entry))
+
     @OptIn(ExperimentalUnsignedTypes::class)
     fun writeUnsignedLayout(code: Int, values: ULongArray): CfsResult {
         if (!hasVersion || finished) return CfsResult.INVALID_STATE
@@ -231,8 +246,9 @@ class CompactFieldStreamEncoder(
         return CfsResult.SUCCESS
     }
 
-    private companion object {
-        const val INITIAL_GROWABLE_CAPACITY = 64
-        const val MAX_LENGTH_DELIMITED_BYTES = 255
+    companion object {
+        const val MAX_LOG_ENTRIES_PER_FIELD = 255 / LogEntry.SIZE
+        private const val INITIAL_GROWABLE_CAPACITY = 64
+        private const val MAX_LENGTH_DELIMITED_BYTES = 255
     }
 }

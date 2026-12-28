@@ -215,6 +215,7 @@ enum class CfsNumeric(
     // --- Band 8..15: Length-delimited bytes ---
     UTF8(8, "Utf8"),
     BYTE_ARRAY(9, "ByteArray"),
+    LOG_ENTRIES(10, "LogEntries"),
 
     // --- Band 16..23: Fixed 2-component layouts ---
     VECTOR2_XY(16, "Vector2XY", isSigned = true),

@@ -1,5 +1,6 @@
 package com.dogecoding.android_embedded.inertia.components.compact_field_stream
 
+import com.dogecoding.android_embedded.inertia.components.log.model.LogEntry
 import com.dogecoding.android_embedded.micro_primitive.encoding.sleb.Sleb128
 import com.dogecoding.android_embedded.micro_primitive.encoding.uleb.Uleb128
 import java.util.Locale
@@ -22,11 +23,22 @@ data class CompactFieldStreamDocument(
     fun findFirstStructure(concept: CfsConcept): CfsNode.Structure? =
         findStructures(concept).firstOrNull()
 
-    fun formatPretty(indentStep: String = "  "): String = buildString {
+    fun collectLogEntries(): List<LogEntry> {
+        val result = mutableListOf<LogEntry>()
+        collectLogEntriesFrom(children, result)
+        return result
+    }
+
+    fun hasLogEntries(): Boolean = hasLogEntriesIn(children)
+
+    fun formatPretty(
+        indentStep: String = "  ",
+        logEntryFormatter: ((LogEntry) -> String)? = null,
+    ): String = buildString {
         append("CFS v").append(version)
         for (child in children) {
             append('\n')
-            appendNode(child, level = 0, indentStep = indentStep)
+            appendNode(child, level = 0, indentStep = indentStep, logEntryFormatter = logEntryFormatter)
         }
     }
 
@@ -55,6 +67,12 @@ data class CompactFieldStreamDocument(
 
             fun findFirstBytes(): Bytes? =
                 children.filterIsInstance<Bytes>().firstOrNull()
+
+            fun findFirstLogEntries(): LogEntries? =
+                children.filterIsInstance<LogEntries>().firstOrNull()
+
+            fun findAllLogEntries(): List<LogEntries> =
+                children.filterIsInstance<LogEntries>()
         }
 
         data class Numeric(
@@ -157,6 +175,19 @@ data class CompactFieldStreamDocument(
             }
 
             override fun hashCode(): Int = 31 * code + data.contentHashCode()
+        }
+
+        data class LogEntries(
+            val entries: List<LogEntry>,
+            val rawBytes: ByteArray,
+        ) : CfsNode() {
+            override fun equals(other: Any?): Boolean {
+                if (this === other) return true
+                if (other !is LogEntries) return false
+                return entries == other.entries && rawBytes.contentEquals(other.rawBytes)
+            }
+
+            override fun hashCode(): Int = 31 * entries.hashCode() + rawBytes.contentHashCode()
         }
     }
 
@@ -262,10 +293,24 @@ data class CompactFieldStreamDocument(
 
                             CfsEntryType.BYTES -> {
                                 val raw = entry.copyBytes()
-                                if (entry.code == CfsNumeric.UTF8.code) {
-                                    currentChildren().add(CfsNode.Text(String(raw, Charsets.UTF_8), raw))
-                                } else {
-                                    currentChildren().add(CfsNode.Bytes(raw, code = entry.code))
+                                when {
+                                    entry.code == CfsNumeric.UTF8.code -> {
+                                        currentChildren().add(CfsNode.Text(String(raw, Charsets.UTF_8), raw))
+                                    }
+
+                                    entry.code == CfsNumeric.LOG_ENTRIES.code &&
+                                        raw.size % LogEntry.SIZE == 0 -> {
+                                        val count = raw.size / LogEntry.SIZE
+                                        val entries = ArrayList<LogEntry>(count)
+                                        for (i in 0 until count) {
+                                            entries.add(LogEntry.fromBinary(raw, i * LogEntry.SIZE))
+                                        }
+                                        currentChildren().add(CfsNode.LogEntries(entries, raw))
+                                    }
+
+                                    else -> {
+                                        currentChildren().add(CfsNode.Bytes(raw, code = entry.code))
+                                    }
                                 }
                             }
 
@@ -284,7 +329,44 @@ data class CompactFieldStreamDocument(
             }
         }
 
-        private fun StringBuilder.appendNode(node: CfsNode, level: Int, indentStep: String) {
+        private fun collectLogEntriesFrom(nodes: List<CfsNode>, out: MutableList<LogEntry>) {
+            for (node in nodes) {
+                when (node) {
+                    is CfsNode.LogEntries -> out.addAll(node.entries)
+                    is CfsNode.Structure -> collectLogEntriesFrom(node.children, out)
+                    else -> Unit
+                }
+            }
+        }
+
+        private fun hasLogEntriesIn(nodes: List<CfsNode>): Boolean {
+            for (node in nodes) {
+                when (node) {
+                    is CfsNode.LogEntries -> return true
+                    is CfsNode.Structure -> if (hasLogEntriesIn(node.children)) return true
+                    else -> Unit
+                }
+            }
+            return false
+        }
+
+        private fun formatLogEntryPlain(entry: LogEntry): String =
+            String.format(
+                Locale.US,
+                "[%s] tag=%d inst=%d code=%d val=%d",
+                entry.type.name.uppercase(Locale.US),
+                entry.tag.toLong(),
+                entry.instance.toInt(),
+                entry.code.toInt(),
+                entry.value.toInt(),
+            )
+
+        private fun StringBuilder.appendNode(
+            node: CfsNode,
+            level: Int,
+            indentStep: String,
+            logEntryFormatter: ((LogEntry) -> String)?,
+        ) {
             repeat(level) { append(indentStep) }
             when (node) {
                 is CfsNode.Structure -> {
@@ -303,7 +385,7 @@ data class CompactFieldStreamDocument(
                     } else {
                         for (child in node.children) {
                             append('\n')
-                            appendNode(child, level + 1, indentStep)
+                            appendNode(child, level + 1, indentStep, logEntryFormatter)
                         }
                         append('\n')
                         repeat(level) { append(indentStep) }
@@ -333,6 +415,24 @@ data class CompactFieldStreamDocument(
                         String.format(Locale.US, "%02X", b.toInt() and 0xFF)
                     }
                     append(label).append('[').append(node.data.size).append("] = ").append(hex)
+                }
+
+                is CfsNode.LogEntries -> {
+                    append("LogEntries[").append(node.entries.size).append(']')
+                    if (node.entries.isEmpty()) {
+                        append(" = []")
+                    } else {
+                        append(" {")
+                        for (logEntry in node.entries) {
+                            append('\n')
+                            repeat(level + 1) { append(indentStep) }
+                            val formatted = logEntryFormatter?.invoke(logEntry) ?: formatLogEntryPlain(logEntry)
+                            append(formatted)
+                        }
+                        append('\n')
+                        repeat(level) { append(indentStep) }
+                        append('}')
+                    }
                 }
             }
         }

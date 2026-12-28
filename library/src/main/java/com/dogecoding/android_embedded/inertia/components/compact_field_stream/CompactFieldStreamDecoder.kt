@@ -1,5 +1,6 @@
 package com.dogecoding.android_embedded.inertia.components.compact_field_stream
 
+import com.dogecoding.android_embedded.inertia.components.log.model.LogEntry
 import com.dogecoding.android_embedded.micro_primitive.encoding.sleb.Sleb128
 import com.dogecoding.android_embedded.micro_primitive.encoding.uleb.Uleb128
 
@@ -267,5 +268,34 @@ class CompactFieldStreamDecoder(
             if (consumed != entry.size) return SignedLayoutResult(CfsResult.VALUE_OUT_OF_RANGE)
             return SignedLayoutResult(CfsResult.SUCCESS, values)
         }
+
+        fun readLogEntries(entry: CfsEntry): LogEntriesResult {
+            val data = entry.data
+            if (entry.type != CfsEntryType.BYTES ||
+                entry.code != CfsNumeric.LOG_ENTRIES.code ||
+                (data == null && entry.size != 0)
+            ) {
+                return LogEntriesResult(CfsResult.INVALID_ARGUMENT)
+            }
+            if (entry.size % LogEntry.SIZE != 0) {
+                return LogEntriesResult(CfsResult.VALUE_OUT_OF_RANGE)
+            }
+            val count = entry.size / LogEntry.SIZE
+            if (count == 0) {
+                return LogEntriesResult(CfsResult.SUCCESS, emptyList())
+            }
+            val entries = ArrayList<LogEntry>(count)
+            for (i in 0 until count) {
+                entries.add(LogEntry.fromBinary(data!!, entry.offset + i * LogEntry.SIZE))
+            }
+            return LogEntriesResult(CfsResult.SUCCESS, entries)
+        }
+    }
+
+    data class LogEntriesResult(
+        val result: CfsResult,
+        val entries: List<LogEntry> = emptyList(),
+    ) {
+        val isSuccess: Boolean get() = result == CfsResult.SUCCESS
     }
 }
