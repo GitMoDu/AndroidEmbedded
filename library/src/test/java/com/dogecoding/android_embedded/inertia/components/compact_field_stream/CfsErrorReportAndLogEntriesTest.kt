@@ -107,7 +107,7 @@ class CfsErrorReportAndLogEntriesTest {
         )
 
         val wire = CfsErrorReport.encode(listOf(fault))
-        // 1 (ver) + 11 (Id) + 13 (Error { LogEntries[1] }) = 25 bytes exact (matches C++ test).
+        // 1 (ver) + 11 (Id) + 13 (Log { LogEntries[1] }) = 25 bytes exact (matches C++ test).
         assertEquals(25, wire.size)
 
         val report = CfsErrorReport.parse(wire)
@@ -181,6 +181,63 @@ class CfsErrorReportAndLogEntriesTest {
         assertTrue(doc.hasLogEntries())
         assertEquals(listOf(entry), doc.collectLogEntries())
         assertTrue(doc.formatPretty().contains("LogEntries[1]"))
+    }
+
+    @Test
+    fun errorReportSupportsVarargConsumerExtensions() {
+        val fault = LogEntry(
+            tag = OdometryLogModel.LOG_TAG.toUInt(),
+            instance = 0u,
+            type = LogType.Error,
+            code = OdometryLogModel.OdometryErrorEnum.LoadFailed.code.toUByte(),
+            value = 9u,
+        )
+        val consumerConceptId = CfsWireBand.CONSUMER_CONCEPT_BEGIN + 1uL
+        val fieldA = 200
+        val fieldB = 201
+
+        val wire = CfsErrorReport.encode(
+            entries = listOf(fault),
+            deviceId = 77u,
+            firmwareVersion = CfsErrorReport.FirmwareVersion(2uL, 1uL, 0uL),
+            { enc ->
+                assertEquals(CfsResult.SUCCESS, enc.beginStructure(CfsConcept.HARDWARE))
+                assertEquals(CfsResult.SUCCESS, enc.writeUnsigned(CfsNumeric.CODE, 3uL))
+                assertEquals(CfsResult.SUCCESS, enc.endStructure())
+            },
+            { enc ->
+                assertEquals(CfsResult.SUCCESS, enc.beginStructure(CfsConcept.POWER))
+                assertEquals(CfsResult.SUCCESS, enc.writeSigned(CfsNumeric.VOLTAGE_MILLIVOLTS, -125L))
+                assertEquals(CfsResult.SUCCESS, enc.endStructure())
+            },
+            { enc ->
+                assertEquals(CfsResult.SUCCESS, enc.beginStructure(consumerConceptId))
+                assertEquals(CfsResult.SUCCESS, enc.writeUnsigned(fieldA, 300uL))
+                assertEquals(CfsResult.SUCCESS, enc.writeSigned(fieldB, -42L))
+                assertEquals(CfsResult.SUCCESS, enc.endStructure())
+            },
+        )
+
+        val report = CfsErrorReport.parse(wire)
+        assertNotNull(report)
+        assertEquals(77L, report!!.deviceId?.toLong())
+        assertEquals(CfsErrorReport.FirmwareVersion(2uL, 1uL, 0uL), report.firmwareVersion)
+        assertEquals(listOf(fault), report.entries)
+        assertEquals(3, report.extraChildren.size)
+
+        val hw = report.findExtraStructure(CfsConcept.HARDWARE)
+        assertNotNull(hw)
+        assertEquals(3L, hw!!.findFirstNumeric(CfsNumeric.CODE)?.asUnsigned()?.toLong())
+
+        val power = report.findExtraStructure(CfsConcept.POWER)
+        assertNotNull(power)
+        assertEquals(-125L, power!!.findFirstNumeric(CfsNumeric.VOLTAGE_MILLIVOLTS)?.asSigned())
+
+        val custom = report.findExtraStructure(consumerConceptId)
+        assertNotNull(custom)
+        val customNumerics = custom!!.children.filterIsInstance<CompactFieldStreamDocument.CfsNode.Numeric>()
+        assertEquals(300L, customNumerics.first { it.code == fieldA }.asUnsigned()?.toLong())
+        assertEquals(-42L, customNumerics.first { it.code == fieldB }.asSigned())
     }
 
     @Test

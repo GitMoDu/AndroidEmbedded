@@ -16,6 +16,7 @@ import com.dogecoding.android_embedded.inertia.components.log.model.LogEntry
  * - `Device   { Code }`                                       (optional, omitted if 0)
  * - `Firmware { VersionMajor, VersionMinor, VersionPatch }`   (optional, omitted if 0.0.0)
  * - `Log      { LogEntries = LogEntry[1..31] }`               (required)
+ * - `...`     optional consumer-defined extra structures
  */
 data class CfsErrorReport(
     val deviceId: UInt?,
@@ -33,11 +34,38 @@ data class CfsErrorReport(
         override fun toString(): String = "$major.$minor.$patch"
     }
 
+    /** Consumer extension writer appended after the core ErrorReport structures. */
+    fun interface Extension {
+        fun write(encoder: CompactFieldStreamEncoder)
+    }
+
+    /** Top-level CFS nodes outside the core `Id`, `Device`, `Firmware`, and `Log` sections. */
+    val extraChildren: List<CompactFieldStreamDocument.CfsNode>
+        get() = document.children.filterNot { node ->
+            node is CompactFieldStreamDocument.CfsNode.Structure &&
+                node.conceptId in CORE_CONCEPT_IDS
+        }
+
+    fun findExtraStructure(concept: CfsConcept): CompactFieldStreamDocument.CfsNode.Structure? =
+        findExtraStructure(concept.id)
+
+    fun findExtraStructure(conceptId: ULong): CompactFieldStreamDocument.CfsNode.Structure? =
+        extraChildren
+            .filterIsInstance<CompactFieldStreamDocument.CfsNode.Structure>()
+            .firstOrNull { it.conceptId == conceptId }
+
     companion object {
         const val STREAM_VERSION: ULong = 1uL
         const val DOCUMENT_ID: ULong = 0x9284FC9CuL // CRC32("InertiaError")
         const val SCHEMA_VERSION: ULong = 1uL
         const val MAX_ENTRIES: Int = CompactFieldStreamEncoder.MAX_LOG_ENTRIES_PER_FIELD
+
+        private val CORE_CONCEPT_IDS: Set<ULong> = setOf(
+            CfsConcept.ID.id,
+            CfsConcept.DEVICE.id,
+            CfsConcept.FIRMWARE.id,
+            CfsConcept.LOG.id,
+        )
 
         fun fromDocument(document: CompactFieldStreamDocument): CfsErrorReport? {
             if (document.version != STREAM_VERSION) return null
@@ -84,17 +112,22 @@ data class CfsErrorReport(
                 is CompactFieldStreamDocument.ParseResult.Invalid -> null
             }
 
-        fun encode(
+        /**
+         * Writes the core `ErrorReport` v1 structures (`Version`, `Id`, optional `Device`,
+         * optional `Firmware`, `Log`) into [encoder] without calling [CompactFieldStreamEncoder.finish],
+         * allowing callers to append extra structures before finishing.
+         */
+        fun writeBase(
+            encoder: CompactFieldStreamEncoder,
             entries: List<LogEntry>,
             deviceId: UInt = 0u,
             firmwareVersion: FirmwareVersion? = null,
-        ): ByteArray {
+        ) {
             require(entries.isNotEmpty()) { "ErrorReport requires at least one LogEntry." }
             require(entries.size <= MAX_ENTRIES) {
                 "ErrorReport supports at most $MAX_ENTRIES entries per LogEntries field."
             }
 
-            val encoder = CompactFieldStreamEncoder()
             check(encoder.writeVersion(STREAM_VERSION) == CfsResult.SUCCESS)
 
             check(encoder.beginStructure(CfsConcept.ID) == CfsResult.SUCCESS)
@@ -119,7 +152,19 @@ data class CfsErrorReport(
             check(encoder.beginStructure(CfsConcept.LOG) == CfsResult.SUCCESS)
             check(encoder.writeLogEntries(entries) == CfsResult.SUCCESS)
             check(encoder.endStructure() == CfsResult.SUCCESS)
+        }
 
+        fun encode(
+            entries: List<LogEntry>,
+            deviceId: UInt = 0u,
+            firmwareVersion: FirmwareVersion? = null,
+            vararg extras: Extension,
+        ): ByteArray {
+            val encoder = CompactFieldStreamEncoder()
+            writeBase(encoder, entries, deviceId, firmwareVersion)
+            for (extra in extras) {
+                extra.write(encoder)
+            }
             check(encoder.finish() == CfsResult.SUCCESS)
             return encoder.toByteArray()
         }
