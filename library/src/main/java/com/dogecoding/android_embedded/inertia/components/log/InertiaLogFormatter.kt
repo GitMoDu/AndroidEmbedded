@@ -20,11 +20,13 @@ import com.dogecoding.android_embedded.inertia.components.task_profiler.log.Task
 import com.dogecoding.android_embedded.inertia.components.uart_interface.log.UartInterfaceLogFormatter
 import com.dogecoding.android_embedded.inertia.drivers.distance.vl6180x.log.Vl6180xLogFormatter
 import com.dogecoding.android_embedded.inertia.drivers.hardware_interface.i2c.log.I2cLogFormatter
+import com.dogecoding.android_embedded.inertia.drivers.hardware_interface.one_wire.log.OneWireLogFormatter
 import com.dogecoding.android_embedded.inertia.drivers.hardware_interface.serial.log.SerialLogFormatter
 import com.dogecoding.android_embedded.inertia.drivers.hardware_interface.spi.log.SpiLogFormatter
 import com.dogecoding.android_embedded.inertia.drivers.imu.mpu6050.log.Mpu6050LogFormatter
 import com.dogecoding.android_embedded.inertia.drivers.optical_flow.mtf0x.log.Mtf0xLogFormatter
 import com.dogecoding.android_embedded.inertia.drivers.storage.fram.mb85rc.log.Mb85rcFramLogFormatter
+import com.dogecoding.android_embedded.inertia.drivers.temperature.ds18b20.log.Ds18b20LogFormatter
 import com.dogecoding.android_embedded.inertia.drivers.uart.vg6328A.log.Vg6328aLogFormatter
 
 object InertiaLogFormatter {
@@ -72,11 +74,13 @@ object InertiaLogFormatter {
         LogFormatter.registerFormatter(SerialLogFormatter())
         LogFormatter.registerFormatter(I2cLogFormatter())
         LogFormatter.registerFormatter(SpiLogFormatter())
+        LogFormatter.registerFormatter(OneWireLogFormatter())
 
         // Sensors
         LogFormatter.registerFormatter(Mpu6050LogFormatter())
         LogFormatter.registerFormatter(Mtf0xLogFormatter())
         LogFormatter.registerFormatter(Vl6180xLogFormatter())
+        LogFormatter.registerFormatter(Ds18b20LogFormatter())
 
         // Uart
         LogFormatter.registerFormatter(Vg6328aLogFormatter())
