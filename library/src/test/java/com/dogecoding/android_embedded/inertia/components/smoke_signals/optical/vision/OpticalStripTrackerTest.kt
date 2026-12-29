@@ -177,9 +177,11 @@ class OpticalStripTrackerTest {
     fun tracker_handheldDriftRotationAndScale_tracksAcrossAllDarkCellsAndDecodes() {
         val tracker = OpticalStripTracker()
         val sampler = RoiBlobSampler(autoAdaptive = true)
+        val logs = mutableListOf<String>()
         val pipeline = OpticalReceiverPipeline(
             blobSampler = sampler,
             blobDetector = tracker,
+            onDebugLog = { logs.add(it) },
         )
 
         val w = 360
@@ -245,9 +247,11 @@ class OpticalStripTrackerTest {
     fun adaptiveBrightness_brightBackgroundAndPerLedVignetting_decodesWithoutManualTuning() {
         val tracker = OpticalStripTracker()
         val sampler = RoiBlobSampler(autoAdaptive = true)
+        val logs = mutableListOf<String>()
         val pipeline = OpticalReceiverPipeline(
             blobSampler = sampler,
             blobDetector = tracker,
+            onDebugLog = { logs.add(it) },
         )
 
         val w = 360
@@ -300,9 +304,11 @@ class OpticalStripTrackerTest {
     fun tracker_reversedTiltedFourLedStripInAutoMode_locksAndDecodesReversed() {
         val tracker = OpticalStripTracker()
         val sampler = RoiBlobSampler(autoAdaptive = true)
+        val logs = mutableListOf<String>()
         val pipeline = OpticalReceiverPipeline(
             blobSampler = sampler,
             blobDetector = tracker,
+            onDebugLog = { logs.add(it) },
         )
 
         val w = 360
@@ -411,9 +417,11 @@ class OpticalStripTrackerTest {
     fun tracker_whitePcbStripOnBlackDesk_ignoresShakeAndDecodesLowBrightnessBurst() = runBlocking {
         val tracker = OpticalStripTracker()
         val sampler = RoiBlobSampler(autoAdaptive = true)
+        val logs = mutableListOf<String>()
         val pipeline = OpticalReceiverPipeline(
             blobSampler = sampler,
             blobDetector = tracker,
+            onDebugLog = { logs.add(it) },
         )
         val emitted = mutableListOf<ScannerNotificationEvent>()
         val collectJob = launch(Dispatchers.Unconfined) {
@@ -492,9 +500,11 @@ class OpticalStripTrackerTest {
     fun pipeline_trackingLostAndCrcFailure_emitNotificationEvents() = runBlocking {
         val tracker = OpticalStripTracker()
         val sampler = RoiBlobSampler(autoAdaptive = true)
+        val logs = mutableListOf<String>()
         val pipeline = OpticalReceiverPipeline(
             blobSampler = sampler,
             blobDetector = tracker,
+            onDebugLog = { logs.add(it) },
         )
         val emitted = mutableListOf<ScannerNotificationEvent>()
         val collectJob = launch(Dispatchers.Unconfined) {
@@ -553,9 +563,11 @@ class OpticalStripTrackerTest {
     fun tracker_ignoresPartialLanesAndOnlyLocksOnFullFourLedFlash() {
         val tracker = OpticalStripTracker()
         val sampler = RoiBlobSampler(autoAdaptive = true)
+        val logs = mutableListOf<String>()
         val pipeline = OpticalReceiverPipeline(
             blobSampler = sampler,
             blobDetector = tracker,
+            onDebugLog = { logs.add(it) },
         )
 
         val w = 360
@@ -618,9 +630,11 @@ class OpticalStripTrackerTest {
     fun tracker_fastHandheldJumpAcrossDarkFrame_recoversWithoutGyro() {
         val tracker = OpticalStripTracker()
         val sampler = RoiBlobSampler(autoAdaptive = true)
+        val logs = mutableListOf<String>()
         val pipeline = OpticalReceiverPipeline(
             blobSampler = sampler,
             blobDetector = tracker,
+            onDebugLog = { logs.add(it) },
         )
 
         val w = 360
@@ -680,9 +694,11 @@ class OpticalStripTrackerTest {
     fun tracker_bareTwoLedPairsWithOneLedGaps_coalescesEightPeaksAndDecodesGoldenPacket() {
         val tracker = OpticalStripTracker()
         val sampler = RoiBlobSampler(autoAdaptive = true)
+        val logs = mutableListOf<String>()
         val pipeline = OpticalReceiverPipeline(
             blobSampler = sampler,
             blobDetector = tracker,
+            onDebugLog = { logs.add(it) },
         )
 
         val w = 480
@@ -741,9 +757,11 @@ class OpticalStripTrackerTest {
     fun tracker_diffusedTwoLedPairsWithOneLedGaps_tracksOvalBlobsAndDecodesGoldenPacket() {
         val tracker = OpticalStripTracker()
         val sampler = RoiBlobSampler(autoAdaptive = true)
+        val logs = mutableListOf<String>()
         val pipeline = OpticalReceiverPipeline(
             blobSampler = sampler,
             blobDetector = tracker,
+            onDebugLog = { logs.add(it) },
         )
 
         val w = 480
@@ -792,9 +810,11 @@ class OpticalStripTrackerTest {
     fun tracker_angleShiftSpecularLightingFluctuations_doesNotFalseLock() {
         val tracker = OpticalStripTracker()
         val sampler = RoiBlobSampler(autoAdaptive = true)
+        val logs = mutableListOf<String>()
         val pipeline = OpticalReceiverPipeline(
             blobSampler = sampler,
             blobDetector = tracker,
+            onDebugLog = { logs.add(it) },
         )
 
         val w = 360
@@ -843,9 +863,11 @@ class OpticalStripTrackerTest {
     fun tracker_pedestalLowHighWithRoomClutter_locksPreBurstAndDecodesWithoutLosingTrack() {
         val tracker = OpticalStripTracker()
         val sampler = RoiBlobSampler(autoAdaptive = true)
+        val logs = mutableListOf<String>()
         val pipeline = OpticalReceiverPipeline(
             blobSampler = sampler,
             blobDetector = tracker,
+            onDebugLog = { logs.add(it) },
         )
 
         val w = 360
@@ -929,9 +951,11 @@ class OpticalStripTrackerTest {
     fun tracker_pedestalMixedLowHighHaloAndHandheldMotion_noOffByOneSlip() {
         val tracker = OpticalStripTracker()
         val sampler = RoiBlobSampler(autoAdaptive = true)
+        val logs = mutableListOf<String>()
         val pipeline = OpticalReceiverPipeline(
             blobSampler = sampler,
             blobDetector = tracker,
+            onDebugLog = { logs.add(it) },
         )
 
         val w = 360
@@ -1021,9 +1045,11 @@ class OpticalStripTrackerTest {
     fun tracker_temporalFlashLockFromNonZeroLowPedestal_preservesPedestalAndDecodes() {
         val tracker = OpticalStripTracker()
         val sampler = RoiBlobSampler(autoAdaptive = true)
+        val logs = mutableListOf<String>()
         val pipeline = OpticalReceiverPipeline(
             blobSampler = sampler,
             blobDetector = tracker,
+            onDebugLog = { logs.add(it) },
         )
 
         val w = 360
@@ -1089,9 +1115,11 @@ class OpticalStripTrackerTest {
     fun tracker_pairedTwoLedBlobsWithLowHighPedestal_locksPreBurstAndDecodesGoldenPacket() {
         val tracker = OpticalStripTracker()
         val sampler = RoiBlobSampler(autoAdaptive = true)
+        val logs = mutableListOf<String>()
         val pipeline = OpticalReceiverPipeline(
             blobSampler = sampler,
             blobDetector = tracker,
+            onDebugLog = { logs.add(it) },
         )
 
         val w = 480
@@ -1156,9 +1184,11 @@ class OpticalStripTrackerTest {
     fun tracker_eightLedPedestalStrip_locksPreBurstAndDecodesV5GoldenPacket() {
         val tracker = OpticalStripTracker()
         val sampler = RoiBlobSampler(autoAdaptive = true)
+        val logs = mutableListOf<String>()
         val pipeline = OpticalReceiverPipeline(
             blobSampler = sampler,
             blobDetector = tracker,
+            onDebugLog = { logs.add(it) },
         )
 
         val w = 480
@@ -1217,9 +1247,11 @@ class OpticalStripTrackerTest {
     fun tracker_twoLedPedestalStrip_retargetsOnV5DiscoveryAndDecodesGoldenPacket() {
         val tracker = OpticalStripTracker()
         val sampler = RoiBlobSampler(autoAdaptive = true)
+        val logs = mutableListOf<String>()
         val pipeline = OpticalReceiverPipeline(
             blobSampler = sampler,
             blobDetector = tracker,
+            onDebugLog = { logs.add(it) },
         )
 
         val w = 360
@@ -1443,9 +1475,11 @@ class OpticalStripTrackerTest {
     fun tracker_fifteenLedSingleLaneStrip_collapsesToOneLaneAndStaysOneLaneAcrossLoops() {
         val tracker = OpticalStripTracker()
         val sampler = RoiBlobSampler(autoAdaptive = true)
+        val logs = mutableListOf<String>()
         val pipeline = OpticalReceiverPipeline(
             blobSampler = sampler,
             blobDetector = tracker,
+            onDebugLog = { logs.add(it) },
         )
 
         val w = 480
@@ -1556,9 +1590,11 @@ class OpticalStripTrackerTest {
     fun tracker_offCenterSingleLedMonochrome_discoversGloballyLocksOneLaneAndDecodes() {
         val tracker = OpticalStripTracker()
         val sampler = RoiBlobSampler(autoAdaptive = true)
+        val logs = mutableListOf<String>()
         val pipeline = OpticalReceiverPipeline(
             blobSampler = sampler,
             blobDetector = tracker,
+            onDebugLog = { logs.add(it) },
         )
 
         val w = 360
@@ -1707,9 +1743,11 @@ class OpticalStripTrackerTest {
     fun tracker_wrongStaticLockElsewhere_globalDiscoveryOverridesAndRelocksFlashingLamp() {
         val tracker = OpticalStripTracker()
         val sampler = RoiBlobSampler(autoAdaptive = true)
+        val logs = mutableListOf<String>()
         val pipeline = OpticalReceiverPipeline(
             blobSampler = sampler,
             blobDetector = tracker,
+            onDebugLog = { logs.add(it) },
         )
 
         val w = 360
@@ -1795,9 +1833,11 @@ class OpticalStripTrackerTest {
         // from decaying modMinGrid or dilution from the wall halo across all 39 discovery cells.
         val tracker = OpticalStripTracker()
         val sampler = RoiBlobSampler(autoAdaptive = true)
+        val logs = mutableListOf<String>()
         val pipeline = OpticalReceiverPipeline(
             blobSampler = sampler,
             blobDetector = tracker,
+            onDebugLog = { logs.add(it) },
         )
 
         val w = 320
@@ -2154,9 +2194,11 @@ class OpticalStripTrackerTest {
     fun tracker_twoLaneOffByOneShiftDuringDarkCell_recoversBothSlotsAndDecodesPacket() {
         val tracker = OpticalStripTracker()
         val sampler = RoiBlobSampler(autoAdaptive = true)
+        val logs = mutableListOf<String>()
         val pipeline = OpticalReceiverPipeline(
             blobSampler = sampler,
             blobDetector = tracker,
+            onDebugLog = { logs.add(it) },
         )
 
         val w = 360
@@ -2939,5 +2981,50 @@ class OpticalStripTrackerTest {
         }
         val predictedX = latestLocked!!.regions[0].center.x * (w - 1)
         assertThat(predictedX).isWithin(10f).of(ledX)
+    }
+
+    @Test
+    fun manualLaneCountMode_4x_gapZeroEightLedStrip_locksAllEightPhysicalSlotsAsFourLogicalLanes() {
+        val tracker = OpticalStripTracker()
+        tracker.setManualLaneCount(4)
+
+        val w = 360
+        val h = 480
+        val framePeriodNs = 16_666_667L
+        var ts = 1_000_000_000L
+
+        fun makeFrame(on: Boolean): LuminanceFrame {
+            val yPlane = ByteArray(w * h) { 10 }
+            paint1DStrip(
+                buffer = yPlane,
+                width = w,
+                height = h,
+                centerX = 180f,
+                centerY = 240f,
+                angleRad = 0f,
+                halfLengthPx = 112f,
+                perspectiveC = 0f,
+                slotHighs = BooleanArray(8) { on },
+                ledRadiusPx = 4.0f,
+                ledBoost = FloatArray(8) { 205f },
+            )
+            return LuminanceFrame(
+                width = w,
+                height = h,
+                rowStride = w,
+                pixelStride = 1,
+                rotationDegrees = 0,
+                timestampNs = ts,
+                yPlane = yPlane,
+            ).also { ts += framePeriodNs }
+        }
+
+        repeat(4) { tracker.detect(makeFrame(on = false)) }
+        val result = tracker.detect(makeFrame(on = true))
+        assertThat(result).isInstanceOf(BlobDetectionResult.Locked::class.java)
+        val locked = result as BlobDetectionResult.Locked
+        // Must lock ALL 8 physical LEDs grouped into 4 logical lanes (not 4 of 8 = half the strip!)
+        assertThat(locked.regions).hasSize(8)
+        assertThat(locked.regions.map { it.laneIndex }).containsExactly(0, 0, 1, 1, 2, 2, 3, 3).inOrder()
     }
 }

@@ -48,7 +48,7 @@ Embedded Library: https://github.com/GitMoDu/Inertia
 - **SmokeSignals (`inertia.components.smoke_signals`, `inertia.components.smoke_signals.optical`)**:
   - Transport-agnostic Layer 1 packet & receiver lifecycle contracts (`SmokeSignalMedium`, `SmokeSignalPacket`, `ReceiverStatus`, `ScannerEventKind`, `ScannerNotificationEvent`) leaving room for future `smoke_signals.acoustic` transports
   - Optical CameraX high-FPS capture (`CameraCaptureController`, `OpticalFrameAnalyzer`, `GyroMotionTracker`)
-  - Discovery v1 (`1 0 1 0 1 1 0` + 5-cell balanced 4B/5B profile + 100 ms handover) + generalized `N`-lane Direct-NRZ DC-balanced 4B/5B monochrome (`0x00..0x06`) and RGB color-laned (`0x08..0x0E`) protocol decoders (`FourBFiveB`, `FourBFiveBDecoder`, `ParallelLaneDecoder`, `RgbPrototypeDemapper`, `PacketFramer`, `OpticalProtocol`, `CapturedOpticalPacket`, `OpticalReceiverPipeline`)
+  - Discovery v1 (`1 0 1 0 1 1 0` + 5-cell balanced 4B/5B profile + 50 ms handover) + generalized `N`-lane Direct-NRZ DC-balanced 4B/5B monochrome (`0x00..0x06`) and RGB color-laned (`0x08..0x0E`) protocol decoders (`FourBFiveB`, `FourBFiveBDecoder`, `ParallelLaneDecoder`, `RgbPrototypeDemapper`, `PacketFramer`, `OpticalProtocol`, `CapturedOpticalPacket`, `OpticalReceiverPipeline`)
   - Strip tracking, ROI sampling, and viewfinder overlay (`OpticalStripTracker`, `RoiBlobSampler`, `BlobOverlayView`)
 - **Odometry & Versioned Records (`inertia.components.odometry`, `inertia.components.storage.versioned_record`)**:
   - `VersionedRecordCodec`, `OdometryBase`, `OdometryRecordParser`, `TextDate`

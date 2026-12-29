@@ -71,8 +71,8 @@ class OpticalFlashWaveformTest {
         val wireBytes = OpticalBurstEncoder.buildValidatedFrame(payload)
         val waveform = OpticalBurstEncoder.encodeMonochromeBurst(wireBytes)
 
-        // Simulate +/- 3.5 ms random torch HAL transition jitter at 60 fps camera capture.
-        val decoded = decodeThroughRealReceiver(waveform, maxJitterNs = 3_500_000L)
+        // Simulate +/- 1.75 ms random torch HAL transition jitter (7% of 25 ms cell) at 60 fps camera capture.
+        val decoded = decodeThroughRealReceiver(waveform, maxJitterNs = 1_750_000L)
         assertThat(decoded.linkCrcValid).isTrue()
         assertThat(String(decoded.payloadBytes, Charsets.UTF_8)).isEqualTo("Hello Optical v1!")
     }

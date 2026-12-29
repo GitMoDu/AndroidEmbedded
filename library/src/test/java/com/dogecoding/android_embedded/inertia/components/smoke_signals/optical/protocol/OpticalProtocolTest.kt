@@ -39,10 +39,10 @@ class OpticalProtocolTest {
         assertThat(OpticalProtocol.VERSION).isEqualTo(1)
         assertThat(OpticalProtocol.CHECKSUM_SIZE).isEqualTo(2)
         assertThat(OpticalProtocol.CELLS_PER_GROUP).isEqualTo(5)
-        assertThat(OpticalProtocol.CELL_PERIOD_US).isEqualTo(50_000L)
-        assertThat(OpticalProtocol.PAYLOAD_HANDOVER_US).isEqualTo(100_000L)
-        assertThat(OpticalProtocol.TRAILING_PAUSE_US).isEqualTo(100_000L)
-        assertThat(OpticalProtocol.RECEIVER_IDLE_TIMEOUT_US).isEqualTo(500_000L)
+        assertThat(OpticalProtocol.CELL_PERIOD_US).isEqualTo(25_000L)
+        assertThat(OpticalProtocol.PAYLOAD_HANDOVER_US).isEqualTo(50_000L)
+        assertThat(OpticalProtocol.TRAILING_PAUSE_US).isEqualTo(50_000L)
+        assertThat(OpticalProtocol.RECEIVER_IDLE_TIMEOUT_US).isEqualTo(250_000L)
         assertThat(DiscoveryProtocol.SYNC_TOGGLE_CELLS).isEqualTo(4)
         assertThat(DiscoveryProtocol.PREFIX_CELLS).isEqualTo(7)
         assertThat(DiscoveryProtocol.PROFILE_CELLS).isEqualTo(5)
@@ -51,18 +51,18 @@ class OpticalProtocolTest {
         assertThat(BlobRole.LANES.map { it.label }).containsExactly("L0", "L1", "L2", "L3").inOrder()
 
         // Golden payload is 23 bytes -> 25 frame bytes (50 nibbles) -> 50 / 4 + 1 = 13 four-lane groups = 65 cells.
-        // Nominal 4-lane v1 total = 100 ms handover + 100 ms pause + (12 + 65) * 50 ms = 4,050,000 us (4.05 s).
+        // Nominal 4-lane v1 total = 50 ms handover + 50 ms pause + (12 + 65) * 25 ms = 2,025,000 us (2.025 s).
         assertThat(goldenFrameBytes.size).isEqualTo(25)
         assertThat(FourBFiveB.parallelGroupCount(goldenFrameBytes.size, streamCount = 4)).isEqualTo(13)
         assertThat(FourBFiveB.parallelCellCount(goldenFrameBytes.size, streamCount = 4)).isEqualTo(65)
         val fourLaneTotalUs = DiscoveryProtocol.nominalDurationUs(goldenFrameBytes.size, OpticalProfile.LANES_4)
-        assertThat(fourLaneTotalUs).isEqualTo(4_050_000L)
-        assertThat(fourLaneTotalUs / 1_000_000.0).isWithin(0.001).of(4.05)
+        assertThat(fourLaneTotalUs).isEqualTo(2_025_000L)
+        assertThat(fourLaneTotalUs / 1_000_000.0).isWithin(0.001).of(2.025)
 
-        // Nominal 1-lane v1 total = 100 ms + 100 ms + (12 + (50 + 1) * 5) * 50 ms = 13,550,000 us (13.55 s).
+        // Nominal 1-lane v1 total = 50 ms + 50 ms + (12 + (50 + 1) * 5) * 25 ms = 6,775,000 us (6.775 s).
         val monoTotalUs = DiscoveryProtocol.nominalDurationUs(goldenFrameBytes.size, OpticalProfile.LANES_1)
-        assertThat(monoTotalUs).isEqualTo(13_550_000L)
-        assertThat(monoTotalUs / 1_000_000.0).isWithin(0.001).of(13.55)
+        assertThat(monoTotalUs).isEqualTo(6_775_000L)
+        assertThat(monoTotalUs / 1_000_000.0).isWithin(0.001).of(6.775)
     }
 
     @Test

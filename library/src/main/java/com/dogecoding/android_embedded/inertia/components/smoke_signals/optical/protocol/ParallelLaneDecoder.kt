@@ -173,7 +173,7 @@ class ParallelLaneDecoder(
         }
 
         if (lastTransitionNs > 0L && (timestampNs - lastTransitionNs) >= dataIdleTimeoutNs) {
-            return failAndReset("$n-stream payload timed out (no transition for 500 ms)")
+            return failAndReset("$n-stream payload timed out (no transition for ${dataIdleTimeoutNs / 1_000_000L} ms)")
         }
 
         frameDiagOffMs[frameDiagHead] = ((timestampNs - cellStartNs) / 1_000_000L).toInt()
@@ -439,7 +439,24 @@ class ParallelLaneDecoder(
         val adjOffset = (timestampNs - cellStartNs) - lanePhaseOffsetNs[lane]
         val center = cellPeriodNs / 2L
         val distToCenter = abs(adjOffset - center)
-        if (!cellHasSample[lane] || distToCenter < closestDistToCenter[lane]) {
+        val shouldReplace = if (!cellHasSample[lane]) {
+            true
+        } else {
+            val contrast = (laneHigh[lane] - laneLow[lane]).coerceAtLeast(minContrast)
+            val mid = (laneLow[lane] + laneHigh[lane]) * 0.5f
+            val newCertainty = abs(value - mid)
+            val oldCertainty = abs(closestSampleVals[lane] - mid)
+            val transitionZone = contrast * TRANSITION_CERTAINTY_FRAC
+            val edgeTieMarginNs = (cellPeriodNs * 14L) / 100L
+            when {
+                oldCertainty < transitionZone && newCertainty > oldCertainty &&
+                    distToCenter <= closestDistToCenter[lane] + edgeTieMarginNs -> true
+                newCertainty < transitionZone && oldCertainty >= transitionZone &&
+                    closestDistToCenter[lane] <= distToCenter + edgeTieMarginNs -> false
+                else -> distToCenter < closestDistToCenter[lane]
+            }
+        }
+        if (shouldReplace) {
             closestDistToCenter[lane] = distToCenter
             closestSampleVals[lane] = value
             cellHasSample[lane] = true
@@ -529,6 +546,7 @@ class ParallelLaneDecoder(
     companion object {
         private const val DEFAULT_MIN_CONTRAST = 0.08f
         private const val PLL_HYSTERESIS_FRAC = 0.14f
+        private const val TRANSITION_CERTAINTY_FRAC = 0.28f
         private const val LEVEL_ALPHA = 0.06f
         private const val DIAG_MAX_LANES = 12
         private const val DIAG_CELL_RING_SIZE = 10

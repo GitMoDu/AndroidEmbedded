@@ -41,6 +41,7 @@ internal object StripTrackerConfig {
     const val SINGLE_LANE_LOCK_DARK_TIMEOUT_NS = 2_500_000_000L
     const val MANUAL_SINGLE_LANE_LOCK_DARK_TIMEOUT_NS = 4_500_000_000L
     const val BLACK_OFF_PEDESTAL_SUPPRESS_NS = 1_500_000_000L
+    const val EXPECTED_LANE_HINT_TTL_NS = 15_000_000_000L
     val VALLEY_PROBE_FRACS = floatArrayOf(0.38f, 0.41f, 0.44f, 0.47f, 0.50f, 0.53f, 0.56f, 0.59f, 0.62f)
 }
 
@@ -99,6 +100,9 @@ internal class StripModel(
     val slotY: FloatArray = FloatArray(slotCount),
     val slotPcbBg: FloatArray = FloatArray(slotCount),
     val slotBaseline: FloatArray = FloatArray(slotCount),
+    val slotBaselineR: FloatArray = FloatArray(slotCount),
+    val slotBaselineG: FloatArray = FloatArray(slotCount),
+    val slotBaselineB: FloatArray = FloatArray(slotCount),
     val slotLastModulatedNs: LongArray = LongArray(slotCount) { lastLitTimestampNs },
     val slotLit: BooleanArray = BooleanArray(slotCount),
 ) {

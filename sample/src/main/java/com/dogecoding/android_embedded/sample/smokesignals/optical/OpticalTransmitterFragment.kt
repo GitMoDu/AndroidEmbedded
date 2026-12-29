@@ -31,10 +31,10 @@ import java.util.Locale
  * Unified `Inertia::Components::SmokeSignals::Optical` v1 Layer 1 transmitter (`0x00..0x0E`).
  *
  * Supports:
- * - **1-Lane Monochrome (`0x00`, 16 bps)** via rear Camera2 torch (with live on-screen mirror) or
+ * - **1-Lane Monochrome (`0x00`, 32 bps)** via rear Camera2 torch (with live on-screen mirror) or
  *   screen-only output.
  * - **Multi-Lane Monochrome (`0x00..0x06`, 1–64 lanes)** and **RGB Color-Laned (`0x08..0x0E`,
- *   1–64 regions, up to 3,072 bps)** driven directly on [OpticalStripView] via [Choreographer].
+ *   1–64 regions, up to 6,144 bps)** driven directly on [OpticalStripView] via [Choreographer].
  *
  * Toggling RGB mode or selecting more than 1 region automatically disables physical rear flash
  * output since the camera torch is a single monochrome emitter.

@@ -3,8 +3,8 @@ package com.dogecoding.android_embedded.inertia.components.smoke_signals.optical
 import android.util.Range
 
 /**
- * Target camera configuration for 20 Hz (`50,000 µs/cell`) optical capture (minimum 60 fps target
- * = 3.0 frames/cell):
+ * Target camera configuration for 40 Hz (`25,000 µs/cell`) optical capture (minimum 60 fps target
+ * = 1.5 frames/cell):
  * - Requests fixed `> 60 fps` (up to [preferredMaxFps], default `120 fps`) when hardware supports
  *   it on both Preview and YUV `ImageAnalysis` streams, falling back cleanly to fixed `[60, 60]`
  *   fps or the highest supported frame rate.

@@ -6,7 +6,7 @@ import kotlin.math.sqrt
  * Per-region 8-state RGB color prototype calibrator and soft bit demapper for SmokeSignals Optical
  * v1 RGB profiles (`0x08..0x0E`).
  *
- * During RGB discovery (`1 0 1 0 1 1 0` + 5-cell Profile + 100 ms LOW handover), HIGH cells cycle
+ * During RGB discovery (`1 0 1 0 1 1 0` + 5-cell Profile + 50 ms LOW handover), HIGH cells cycle
  * `W(7), Y(6), C(3), M(5), G(2), R(4), B(1)`, guaranteeing at least `{000, W(7), Y(6), C(3), M(5), G(2), R(4)}`
  * on every RGB profile (and all 8 states including `B(1)` on weight-3 profiles).
  *

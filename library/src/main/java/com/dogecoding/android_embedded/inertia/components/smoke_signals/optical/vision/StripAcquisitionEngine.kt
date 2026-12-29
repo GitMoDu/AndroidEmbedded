@@ -356,19 +356,11 @@ internal class StripAcquisitionEngine(
             )?.let { return it }
         }
 
-        // 2. Exact N peaks (e.g. 2 LEDs, 4 LEDs, 8 LEDs).
-        findNPeakStrip(
-            peaks = peaks,
-            slotCount = laneCount,
-            step = step,
-            frame = frame,
-            fromDiscovery = true,
-        )?.let { return it }
-
-        // 3. Exact integer multiples k * N for GapLeds=0 grouped lanes (e.g. 4 LEDs = 2x2 lanes).
-        for (k in 2..4) {
+        // 2. Exact integer multiples k * N for GapLeds=0 grouped lanes (e.g. 8 LEDs = 4x2 lanes,
+        //    checked before bare N peaks so we never lock onto only half of a multi-LED strip).
+        for (k in 4 downTo 2) {
             val totalSlots = laneCount * k
-            if (totalSlots > MAX_SLOT_COUNT || peaks.size < totalSlots) break
+            if (totalSlots > MAX_SLOT_COUNT || peaks.size < totalSlots) continue
             findNPeakStrip(
                 peaks = peaks,
                 slotCount = totalSlots,
@@ -377,7 +369,15 @@ internal class StripAcquisitionEngine(
                 fromDiscovery = true,
             )?.let { return it }
         }
-        return null
+
+        // 3. Exact N peaks (e.g. 2 LEDs, 4 LEDs, 8 LEDs).
+        return findNPeakStrip(
+            peaks = peaks,
+            slotCount = laneCount,
+            step = step,
+            frame = frame,
+            fromDiscovery = true,
+        )
     }
 
     /**
@@ -393,8 +393,8 @@ internal class StripAcquisitionEngine(
     ): StripModel? {
         val explicitTarget = expectedLaneCount?.takeIf { it >= 2 }
         if (explicitTarget != null) {
-            // Prefer coalescing multi-LED groups (e.g. 4 LEDs as 2 pairs -> 2 lanes) BEFORE
-            // raw 2-peak matching so we never lock onto 2 LEDs belonging to the same lane.
+            // 1. Prefer coalescing multi-LED groups (e.g. 4 LEDs as 2 pairs -> 2 lanes) BEFORE
+            //    raw peak matching so we never lock onto LEDs belonging to a subset of lanes.
             if (peaks.size > explicitTarget) {
                 val coalesced = findCoalescedNBlobStrip(
                     peaks = peaks,
@@ -403,6 +403,13 @@ internal class StripAcquisitionEngine(
                     frame = frame,
                 )
                 if (coalesced != null) return coalesced
+            }
+            // 2. Support evenly spaced GapLeds=0 grouped lanes (k * N LEDs, e.g. 8 or 16 LEDs for
+            //    a 4-lane strip) before falling back to bare N peaks.
+            for (k in 4 downTo 2) {
+                val totalSlots = explicitTarget * k
+                if (totalSlots > MAX_SLOT_COUNT || peaks.size < totalSlots) continue
+                findNPeakStrip(peaks, totalSlots, step, frame)?.let { return it }
             }
             return findNPeakStrip(peaks, explicitTarget, step, frame)
         }
@@ -609,6 +616,14 @@ internal class StripAcquisitionEngine(
 
                 for (start in 0..(coalesced.peaks.size - targetSlotCount)) {
                     val window = coalesced.peaks.subList(start, start + targetSlotCount)
+                    var hasMergedGroup = false
+                    for (m in 0 until targetSlotCount) {
+                        if (coalesced.counts[start + m] >= 2) {
+                            hasMergedGroup = true
+                            break
+                        }
+                    }
+                    if (!hasMergedGroup) continue
                     if (targetSlotCount == 2) {
                         val c0 = coalesced.counts[start]
                         val c1 = coalesced.counts[start + 1]

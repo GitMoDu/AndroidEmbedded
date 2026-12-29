@@ -44,14 +44,13 @@ internal class StripLockStateTracker {
         }
     }
 
-    fun onDiscoveryFailed(blobDetector: BlobDetector) {
+    fun onDiscoveryFailed() {
         discoveryUsingGlobalSource = false
         handoverLockedLowSum = 0f
         handoverLockedLowCount = 0
         recalibrateLockedAtPayloadStart = false
         if (!wasTrackerLocked) {
             lockedStripProfile = null
-            blobDetector.setExpectedLaneCount(null)
         }
     }
 
@@ -100,7 +99,6 @@ internal class StripLockStateTracker {
     fun reconcileLockTransition(
         locked: BlobDetectionResult.Locked?,
         discoveryDecoder: FourBFiveBDecoder,
-        blobDetector: BlobDetector,
         blobSampler: BlobSampler,
         onResetDiscoveryLaneCalibration: () -> Unit,
         onParallelTrackingLost: (detail: String) -> Unit,
@@ -170,7 +168,6 @@ internal class StripLockStateTracker {
                 }
                 DiscoveryStage.SEEK_DISCOVERY -> {
                     lockedStripProfile = null
-                    blobDetector.setExpectedLaneCount(null)
                     val lostDetail = "Strip lock dropped — listening for next discovery burst"
                     onSeekTrackingLost(lostDetail)
                     onLifecycleLog("TRACK RELEASED -> SEEK_DISCOVERY ($lostDetail)")

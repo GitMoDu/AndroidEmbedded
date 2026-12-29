@@ -231,7 +231,7 @@ class RoiBlobSampler(
 
     /**
      * Strongly anchors per-slot and global ON/OFF levels from global-brightness discovery cells
-     * (all `N` blobs simultaneously HIGH or LOW) and the 100 ms LOW handover.
+     * (all `N` blobs simultaneously HIGH or LOW) and the 50 ms LOW handover.
      */
     fun calibrateFromDiscovery(isAllOn: Boolean, snapshot: FrameBlobSnapshot) {
         if (!autoAdaptive || snapshot.channels.isEmpty()) return

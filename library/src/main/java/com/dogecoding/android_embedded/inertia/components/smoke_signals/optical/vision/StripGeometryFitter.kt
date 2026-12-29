@@ -82,7 +82,11 @@ internal object StripGeometryFitter {
             mergedCount.removeAt(bestIdx + 1)
         }
 
-        return if (work.size >= targetSlotCount) CoalescedChain(work, mergedCount) else null
+        return if (work.size < sorted.size && work.size >= targetSlotCount) {
+            CoalescedChain(work, mergedCount)
+        } else {
+            null
+        }
     }
 
     fun scoreNPointWindow(
@@ -145,7 +149,7 @@ internal object StripGeometryFitter {
      * Builds a locked multi-lane [StripModel] directly from CRC-validated discovery modulation
      * peaks (`lastHighDiffGrid`), refining against [frame] when the LEDs happen to be visible
      * right now but still locking immediately even if [frame] is already dim/dark at the start
-     * of the 100 ms LOW handover!
+     * of the 50 ms LOW handover!
      */
     fun buildModelFromDiscoveryCoords(
         frame: LuminanceFrame,

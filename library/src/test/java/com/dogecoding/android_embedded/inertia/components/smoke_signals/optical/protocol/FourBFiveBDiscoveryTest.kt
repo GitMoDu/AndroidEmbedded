@@ -114,19 +114,19 @@ class FourBFiveBDiscoveryTest {
     @Test
     fun discoveryV1Profiles_acceptAll14Profiles_rejectReservedAndUnsupportedVersions_verifyTimings() {
         assertThat(DiscoveryProtocol.VERSION).isEqualTo(1)
-        assertThat(DiscoveryProtocol.CELL_PERIOD_US).isEqualTo(50_000L)
-        assertThat(DiscoveryProtocol.PAYLOAD_HANDOVER_US).isEqualTo(100_000L)
-        assertThat(DiscoveryProtocol.TRAILING_PAUSE_US).isEqualTo(100_000L)
+        assertThat(DiscoveryProtocol.CELL_PERIOD_US).isEqualTo(25_000L)
+        assertThat(DiscoveryProtocol.PAYLOAD_HANDOVER_US).isEqualTo(50_000L)
+        assertThat(DiscoveryProtocol.TRAILING_PAUSE_US).isEqualTo(50_000L)
         assertThat(DiscoveryProtocol.SYNC_TOGGLE_CELLS).isEqualTo(4)
         assertThat(DiscoveryProtocol.PREFIX_CELLS).isEqualTo(7)
         assertThat(DiscoveryProtocol.PROFILE_CELLS).isEqualTo(5)
         assertThat(DiscoveryProtocol.ENCODED_CELLS).isEqualTo(12)
 
-        // Exact v1 discovery duration = 12 * 50,000 us = 600,000 us (+ 100 ms handover = 700 ms)
+        // Exact v1 discovery duration = 12 * 25,000 us = 300,000 us (+ 50 ms handover = 350 ms)
         val discoveryUs = DiscoveryProtocol.ENCODED_CELLS * DiscoveryProtocol.CELL_PERIOD_US
-        assertThat(discoveryUs).isEqualTo(600_000L)
+        assertThat(discoveryUs).isEqualTo(300_000L)
         assertThat((discoveryUs + DiscoveryProtocol.PAYLOAD_HANDOVER_US) / 1_000_000.0)
-            .isWithin(0.001).of(0.70)
+            .isWithin(0.001).of(0.35)
 
         val expectedMono = listOf(
             Triple(1, OpticalProfile.LANES_1, 0x00),
@@ -146,7 +146,7 @@ class FourBFiveBDiscoveryTest {
             assertThat(desc.laneCount).isEqualTo(lanes)
             assertThat(desc.isRgb).isFalse()
             assertThat(desc.profile).isEqualTo(profile)
-            assertThat(profile.nominalBitsPerSecond).isEqualTo(16 * lanes)
+            assertThat(profile.nominalBitsPerSecond).isEqualTo(32 * lanes)
         }
 
         val expectedRgb = listOf(
@@ -169,12 +169,12 @@ class FourBFiveBDiscoveryTest {
         }
 
         // Golden 25-byte frame (23 B payload + 2 B Fletcher-16):
-        // 1-lane: 50 nibbles + 1 T = 51 groups = 255 cells -> (12 + 255) * 50 ms + 200 ms = 13.55 s
-        // 4-lane: 50 / 4 + 1 = 13 groups = 65 cells -> (12 + 65) * 50 ms + 200 ms = 4.05 s
+        // 1-lane: 50 nibbles + 1 T = 51 groups = 255 cells -> (12 + 255) * 25 ms + 100 ms = 6.775 s
+        // 4-lane: 50 / 4 + 1 = 13 groups = 65 cells -> (12 + 65) * 25 ms + 100 ms = 2.025 s
         assertThat(DiscoveryProtocol.nominalDurationUs(goldenFrameBytes.size, OpticalProfile.LANES_1))
-            .isEqualTo(13_550_000L)
+            .isEqualTo(6_775_000L)
         assertThat(DiscoveryProtocol.nominalDurationUs(goldenFrameBytes.size, OpticalProfile.LANES_4))
-            .isEqualTo(4_050_000L)
+            .isEqualTo(2_025_000L)
         assertThat(DiscoveryProtocol.nominalDurationUs(goldenFrameBytes.size, OpticalProfile.RGB_1))
             .isLessThan(DiscoveryProtocol.nominalDurationUs(goldenFrameBytes.size, OpticalProfile.LANES_1))
 
@@ -623,7 +623,7 @@ class FourBFiveBDiscoveryTest {
         )
         val laneLows = floatArrayOf(0.18f, 0.22f, 0.20f, 0.16f)
         val laneHighs = floatArrayOf(0.58f, 0.88f, 0.90f, 0.60f)
-        val laneSkewsNs = longArrayOf(0L, 3_300_000L, 6_600_000L, 10_000_000L)
+        val laneSkewsNs = longArrayOf(0L, 850_000L, 1_700_000L, 2_500_000L)
 
         for ((frameDtNs, _) in framePeriods) {
             val phaseOffsets = listOf(0L, 4_500_000L, 10_000_000L, 15_000_000L)
@@ -636,7 +636,7 @@ class FourBFiveBDiscoveryTest {
                     frameBytes = goldenFrameBytes,
                 )
                 val rng = Random(1000L + frameDtNs + pIdx)
-                val maxJitterNs = 1_500_000L
+                val maxJitterNs = 750_000L
 
                 val burstOriginNs = 1_000_000_000L + 3 * frameDtNs - phaseOffsetNs
                 var nominalTs = 1_000_000_000L
@@ -652,7 +652,7 @@ class FourBFiveBDiscoveryTest {
                         laneLow = laneLows,
                         laneHigh = laneHighs,
                         laneSkewNs = laneSkewsNs,
-                        shutterSpanNs = 2_500_000L,
+                        shutterSpanNs = 1_250_000L,
                     )
                     sampler.nextSnapshot = makeParallelLuminanceSnapshot(ts, lums)
                     pipeline.onFrame(dummyLuminanceFrame(ts))
@@ -787,12 +787,12 @@ class FourBFiveBDiscoveryTest {
     }
 
     @Test
-    fun handover_100msPhaseTimedInterval_rejectsEarlyAndLateHandoverAndAcceptsLongerTrailingPause() {
+    fun handover_50msPhaseTimedInterval_rejectsEarlyAndLateHandoverAndAcceptsLongerTrailingPause() {
         for (frameDtNs in listOf(16_666_667L, 8_333_333L)) {
             val decoder = FourBFiveBDecoder()
             var ts = 1_000_000_000L
 
-            // 1. Clean 12-cell v1 discovery + exact 100 ms LOW handover -> enters PAYLOAD_PARALLEL!
+            // 1. Clean 12-cell v1 discovery + exact 50 ms LOW handover -> enters PAYLOAD_PARALLEL!
             repeat(3) {
                 decoder.process(ts, 0.05f)
                 ts += frameDtNs
@@ -815,7 +815,7 @@ class FourBFiveBDiscoveryTest {
                 if (ev is FourBFiveBDecodeEvent.DescriptorValidated) {
                     validated = true
                     assertThat(ev.descriptor.profile).isEqualTo(OpticalProfile.LANES_4)
-                    assertThat(ev.payloadStartNs - ev.descriptorEndNs).isEqualTo(100_000_000L)
+                    assertThat(ev.payloadStartNs - ev.descriptorEndNs).isEqualTo(50_000_000L)
                 }
                 if (ev is FourBFiveBDecodeEvent.PayloadStarted) started = true
                 ts += frameDtNs
@@ -837,12 +837,12 @@ class FourBFiveBDiscoveryTest {
             while (ts < nominalPayStart2 + DiscoveryProtocol.CELL_PERIOD_NS) {
                 val high = when {
                     ts < discEnd2 -> discLevels[((ts - discStart2) / DiscoveryProtocol.CELL_PERIOD_NS).toInt().coerceIn(0, discLevels.lastIndex)]
-                    else -> true // no 100 ms dark handover!
+                    else -> true // no 50 ms dark handover!
                 }
                 val ev = decoder.process(ts, if (high) 0.90f else 0.05f)
                 if (ev is FourBFiveBDecodeEvent.Failed) {
                     handoverFailed = true
-                    assertThat(ev.reason).contains("100 ms payload handover")
+                    assertThat(ev.reason).contains("50 ms payload handover")
                     assertThat(decoder.stage).isEqualTo(DiscoveryStage.SEEK_DISCOVERY)
                     break
                 }
@@ -851,8 +851,8 @@ class FourBFiveBDiscoveryTest {
             assertThat(handoverFailed).isTrue()
         }
 
-        // 3. Handover is phase-timed (NOT an arbitrary minimum): a 150 ms handover shifts
-        //    cell 0 past the 100 ms handover boundary and MUST fail capture in BOTH 1-lane & 4-lane.
+        // 3. Handover is phase-timed (NOT an arbitrary minimum): a 75 ms handover shifts
+        //    cell 0 past the 50 ms handover boundary and MUST fail capture in BOTH 1-lane & 4-lane.
         run {
             val frameDtNs = 16_666_667L
             val monoSampler = ScriptedBlobSampler()
@@ -866,7 +866,7 @@ class FourBFiveBDiscoveryTest {
             val lateMono = buildMonochromeFullWaveform(
                 profile = OpticalProfile.LANES_1,
                 frameBytes = goldenFrameBytes,
-                handoverNs = 150_000_000L,
+                handoverNs = 75_000_000L,
             )
             val startLate = ts
             while (ts <= startLate + lateMono.totalDurationNs) {
@@ -889,7 +889,7 @@ class FourBFiveBDiscoveryTest {
             val lateFour = buildParallelFullWaveform(
                 profile = OpticalProfile.LANES_4,
                 frameBytes = goldenFrameBytes,
-                handoverNs = 150_000_000L,
+                handoverNs = 75_000_000L,
             )
             val startLate4 = ts
             while (ts <= startLate4 + lateFour.totalDurationNs) {
@@ -2307,8 +2307,8 @@ class FourBFiveBDiscoveryTest {
     }
 
     @Test
-    fun rgbFourSquareTiles_30fpsTiltedWithRollingShutterAndSpectralCrosstalk_locksHandsOffAndDecodes() {
-        val frameDtNs = 33_333_333L // 30 fps
+    fun rgbFourSquareTiles_60fpsTiltedWithRollingShutterAndSpectralCrosstalk_locksHandsOffAndDecodes() {
+        val frameDtNs = 16_666_667L // 60 fps
         val crosstalkPalette = arrayOf(
             intArrayOf(0, 0, 0),       // 000 OFF
             intArrayOf(18, 42, 165),   // 001 Blue
@@ -2320,7 +2320,7 @@ class FourBFiveBDiscoveryTest {
             intArrayOf(255, 255, 255), // 111 White
         )
 
-        for (phaseOffsetNs in longArrayOf(0L, 11_000_000L, 22_000_000L)) {
+        for (phaseOffsetNs in longArrayOf(0L, 5_500_000L, 11_000_000L)) {
             val tracker = OpticalStripTracker()
             val sampler = RoiBlobSampler(autoAdaptive = true)
             val logs = mutableListOf<String>()
@@ -2367,7 +2367,7 @@ class FourBFiveBDiscoveryTest {
                         angleDeg = 39.5f,
                         palette = crosstalkPalette,
                         sampleMasksAt = { rowTimeNs -> waveform.sampleMasks(rowTimeNs - origin) },
-                        rollingShutterNs = 14_000_000L,
+                        rollingShutterNs = 7_000_000L,
                     ),
                 )
                 if (pipeline.state.value.status == ReceiverStatus.CAPTURED) break
@@ -2381,7 +2381,7 @@ class FourBFiveBDiscoveryTest {
                 .isEqualTo(ReceiverStatus.CAPTURED)
             assertThat(state.activeProfile).isEqualTo(OpticalProfile.RGB_4)
             assertThat(state.lastCapturedPacket!!.payloadBytes).isEqualTo(goldenPayloadBytes)
-            assertWithMessage("Should calibrate 8-color prototypes at 30fps without false diffuser xtalk:\n$logDump")
+            assertWithMessage("Should calibrate 8-color prototypes at 60fps without false diffuser xtalk:\n$logDump")
                 .that(logs.any { it.contains("PAYLOAD START") && it.contains("proto=true") && it.contains("xtalk=0.00") })
                 .isTrue()
             assertWithMessage("Should not lose or switch track during discovery/handover/payload:\n$logDump")
@@ -2391,8 +2391,193 @@ class FourBFiveBDiscoveryTest {
     }
 
     @Test
-    fun rgbCloseUpLargeSquareTiles_30fpsWithFlatTopSensorNoise_acquiresFourRegionsAndDecodes() {
-        val frameDtNs = 33_333_333L
+    fun rgbFourLane_firstBurstFailsAndDropsLockDuringPause_retainsFourLaneShapeAndDecodesSecondBurst() {
+        val frameDtNs = 16_666_667L
+        val palette = arrayOf(
+            intArrayOf(0, 0, 0),
+            intArrayOf(12, 30, 215),
+            intArrayOf(22, 235, 38),
+            intArrayOf(28, 240, 225),
+            intArrayOf(238, 36, 20),
+            intArrayOf(236, 48, 210),
+            intArrayOf(245, 244, 135),
+            intArrayOf(255, 255, 255),
+        )
+        val tracker = OpticalStripTracker()
+        val sampler = RoiBlobSampler(autoAdaptive = true)
+        val logs = mutableListOf<String>()
+        val pipeline = OpticalReceiverPipeline(
+            blobSampler = sampler,
+            blobDetector = tracker,
+            onDebugLog = { logs.add(it) },
+        )
+
+        val badFrameBytes = goldenFrameBytes.copyOf().also {
+            it[it.lastIndex] = (it[it.lastIndex].toInt() xor 0xFF).toByte()
+        }
+        val badWaveform = buildRgbFullWaveform(
+            profile = OpticalProfile.RGB_4,
+            frameBytes = badFrameBytes,
+            reversedRegions = false,
+        )
+        val goodWaveform = buildRgbFullWaveform(
+            profile = OpticalProfile.RGB_4,
+            frameBytes = goldenFrameBytes,
+            reversedRegions = false,
+        )
+
+        var ts = 1_000_000_000L
+        fun feedDark(frames: Int) {
+            repeat(frames) {
+                pipeline.onFrame(
+                    renderYuv420SquareRgbStripFrame(
+                        timestampNs = ts,
+                        width = 360,
+                        height = 480,
+                        pitchPx = 42f,
+                        tileLongFrac = 0.88f,
+                        tileCrossFrac = 0.96f,
+                        angleDeg = 0f,
+                        palette = palette,
+                        sampleMasksAt = { IntArray(4) { 0 } },
+                        rollingShutterNs = 0L,
+                    ),
+                )
+                ts += frameDtNs
+            }
+        }
+
+        // 1. Attempt 1: RGB_4 with bad Fletcher-16 checksum -> fails payload decode.
+        feedDark(4)
+        val origin1 = ts
+        while (ts <= origin1 + badWaveform.totalDurationNs + 100_000_000L) {
+            pipeline.onFrame(
+                renderYuv420SquareRgbStripFrame(
+                    timestampNs = ts,
+                    width = 360,
+                    height = 480,
+                    pitchPx = 42f,
+                    tileLongFrac = 0.88f,
+                    tileCrossFrac = 0.96f,
+                    angleDeg = 0f,
+                    palette = palette,
+                    sampleMasksAt = { rowTimeNs -> badWaveform.sampleMasks(rowTimeNs - origin1) },
+                    rollingShutterNs = 0L,
+                ),
+            )
+            ts += frameDtNs
+        }
+        assertThat(pipeline.state.value.status).isNotEqualTo(ReceiverStatus.CAPTURED)
+
+        // 2. Inter-burst dark pause > 1.4s -> lock drops back to SEARCHING, yet the validated
+        //    4-lane shape hint must survive for Attempt 2!
+        feedDark(104)
+        assertThat(pipeline.state.value.trackingStatus).isEqualTo(TrackingStatus.SEARCHING)
+
+        // 3. Attempt 2: valid RGB_4 burst -> must reacquire 4 slots immediately, calibrate 8-color
+        //    prototypes, and decode cleanly.
+        val origin2 = ts
+        var lockedSlotsDuringBurst2 = 0
+        while (ts <= origin2 + goodWaveform.totalDurationNs + 100_000_000L) {
+            pipeline.onFrame(
+                renderYuv420SquareRgbStripFrame(
+                    timestampNs = ts,
+                    width = 360,
+                    height = 480,
+                    pitchPx = 42f,
+                    tileLongFrac = 0.88f,
+                    tileCrossFrac = 0.96f,
+                    angleDeg = 0f,
+                    palette = palette,
+                    sampleMasksAt = { rowTimeNs -> goodWaveform.sampleMasks(rowTimeNs - origin2) },
+                    rollingShutterNs = 0L,
+                ),
+            )
+            val s = pipeline.state.value
+            if (s.trackingStatus == TrackingStatus.LOCKED && lockedSlotsDuringBurst2 == 0) {
+                lockedSlotsDuringBurst2 = s.regions.size
+            }
+            if (s.status == ReceiverStatus.CAPTURED) break
+            ts += frameDtNs
+        }
+
+        val logDump = logs.joinToString("\n")
+        val state = pipeline.state.value
+        assertWithMessage("Attempt 2 should reacquire 4 lanes and capture cleanly:\n$logDump")
+            .that(state.status)
+            .isEqualTo(ReceiverStatus.CAPTURED)
+        assertThat(lockedSlotsDuringBurst2).isEqualTo(4)
+        assertThat(state.activeProfile).isEqualTo(OpticalProfile.RGB_4)
+        assertThat(state.lastCapturedPacket!!.payloadBytes).isEqualTo(goldenPayloadBytes)
+        assertWithMessage("Attempt 2 should calibrate 8-color prototypes:\n$logDump")
+            .that(logs.count { it.contains("PAYLOAD START") && it.contains("proto=true") })
+            .isAtLeast(2)
+    }
+
+    @Test
+    fun rgbFourLane_colorSwitchingWithoutBlackDuringDiscoveryListening_doesNotEvictDeadSlot() {
+        val frameDtNs = 16_666_667L
+        // All 7 non-black colors share nearly identical peak channel (~235) so peak-only tracking
+        // sees near-zero delta unless per-channel RGB modulation is tracked!
+        val equalPeakPalette = arrayOf(
+            intArrayOf(0, 0, 0),
+            intArrayOf(10, 10, 235),
+            intArrayOf(10, 235, 10),
+            intArrayOf(10, 235, 235),
+            intArrayOf(235, 10, 10),
+            intArrayOf(235, 10, 235),
+            intArrayOf(235, 235, 10),
+            intArrayOf(235, 235, 235),
+        )
+        val tracker = OpticalStripTracker()
+        tracker.setDiscoveryListening(true)
+
+        var ts = 1_000_000_000L
+        fun detectMasks(masks: IntArray): BlobDetectionResult {
+            val frame = renderYuv420SquareRgbStripFrame(
+                timestampNs = ts,
+                width = 360,
+                height = 480,
+                pitchPx = 42f,
+                tileLongFrac = 0.88f,
+                tileCrossFrac = 0.96f,
+                angleDeg = 0f,
+                palette = equalPeakPalette,
+                sampleMasksAt = { masks },
+                rollingShutterNs = 0L,
+            )
+            ts += frameDtNs
+            return tracker.detect(frame)
+        }
+
+        // Initial OFF -> ON white flash locks the 4-lane strip.
+        repeat(4) { detectMasks(intArrayOf(0, 0, 0, 0)) }
+        val initial = detectMasks(intArrayOf(7, 7, 7, 7))
+        assertThat(initial).isInstanceOf(BlobDetectionResult.Locked::class.java)
+        assertThat((initial as BlobDetectionResult.Locked).regions).hasSize(4)
+
+        // Now for 750 ms (> DEAD_SLOT_EVICT_NS = 450 ms), Slot 0 cycles non-black RGB colors
+        // (R -> G -> B -> C -> Y -> M) at constant peak=235 while Slots 1..3 flash ON/OFF.
+        // Slot 0 is actively modulating in RGB and must NOT be evicted as a dead slot!
+        val colorCycle = intArrayOf(4, 2, 1, 3, 6, 5)
+        var latest: BlobDetectionResult = initial
+        for (cell in 0 until 15) {
+            val slot0Mask = colorCycle[cell % colorCycle.size]
+            val otherMask = if (cell % 2 == 0) 7 else 0
+            val masks = intArrayOf(slot0Mask, otherMask, otherMask, otherMask)
+            repeat(3) {
+                latest = detectMasks(masks)
+                assertWithMessage("Lock must survive RGB color transitions at cell=$cell")
+                    .that(latest)
+                    .isInstanceOf(BlobDetectionResult.Locked::class.java)
+            }
+        }
+        assertThat((latest as BlobDetectionResult.Locked).regions).hasSize(4)
+    }
+
+    @Test
+    fun rgbCloseUpLargeSquareTiles_60fpsWithFlatTopSensorNoise_acquiresFourRegionsAndDecodes() {
+        val frameDtNs = 16_666_667L
         val palette = arrayOf(
             intArrayOf(0, 0, 0),
             intArrayOf(12, 30, 185),
@@ -2451,7 +2636,7 @@ class FourBFiveBDiscoveryTest {
                     angleDeg = 6.0f,
                     palette = palette,
                     sampleMasksAt = { rowTimeNs -> waveform.sampleMasks(rowTimeNs - origin) },
-                    rollingShutterNs = 10_000_000L,
+                    rollingShutterNs = 5_000_000L,
                     addPlateauNoise = true,
                 ),
             )
@@ -2566,14 +2751,14 @@ class FourBFiveBDiscoveryTest {
     fun midCell0Join_locksOnFourRemainingSyncEdges_andCapturesPayload() {
         // With the 12-cell discovery preamble (`1 0 1 0 1 1 0`), joining mid-Cell-0 still leaves
         // 4 alternating edges (`F-R-F-R`), allowing immediate lock without waiting for the next burst.
-        for (frameDtNs in listOf(16_666_667L, 33_333_333L)) {
+        for (frameDtNs in listOf(16_666_667L, 8_333_333L)) {
             val sampler = ScriptedBlobSampler()
             val pipeline = OpticalReceiverPipeline(blobSampler = sampler)
             val waveform = buildMonochromeFullWaveform(OpticalProfile.LANES_1, goldenFrameBytes)
 
             val origin = 1_000_000_000L
-            // Camera opens 20 ms AFTER Cell 0 rose (mid-Cell-0, misses the initial dark->HIGH edge)
-            var ts = origin + 20_000_000L
+            // Camera opens 10 ms AFTER Cell 0 rose (mid-Cell-0, misses the initial dark->HIGH edge)
+            var ts = origin + 10_000_000L
             while (ts <= origin + waveform.totalDurationNs) {
                 val v = waveform.sampleWithRollingShutter(ts - origin, 0.05f, 0.92f, 0L)
                 sampler.nextSnapshot = makeUniformSnapshot(ts, v)

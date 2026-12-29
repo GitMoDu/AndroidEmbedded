@@ -2,6 +2,7 @@ package com.dogecoding.android_embedded.inertia.components.smoke_signals.optical
 
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.DEAD_SLOT_EVICT_NS
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.DIFFUSED_BAR_VALLEY_THRESHOLD
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.EXPECTED_LANE_HINT_TTL_NS
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.MANUAL_SINGLE_LANE_LOCK_DARK_TIMEOUT_NS
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.MIN_FLICKER_EDGES_TO_LOCK
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.vision.StripTrackerConfig.MIN_MANUAL_SINGLE_LANE_FLICKER_EDGES
@@ -48,6 +49,7 @@ class OpticalStripTracker : BlobDetector {
 
     // Optional target lane count supplied by discovery descriptor (1, 2, 4, 8, 16, 32, or 64).
     private var expectedLaneCount: Int? = null
+    private var expectedLaneCountUpdatedAtNs: Long = 0L
 
     // Active locked 1D strip model (null while searching).
     private var lockedModel: StripModel? = null
@@ -88,6 +90,9 @@ class OpticalStripTracker : BlobDetector {
 
     override fun setExpectedLaneCount(laneCount: Int?) {
         val normalized = laneCount?.takeIf { it in SUPPORTED_STRIP_COUNTS }
+        if (normalized == null) {
+            expectedLaneCountUpdatedAtNs = 0L
+        }
         if (normalized == expectedLaneCount) return
         expectedLaneCount = normalized
         val target = effectiveExpectedLaneCount
@@ -108,6 +113,7 @@ class OpticalStripTracker : BlobDetector {
     override fun onDiscoveryValidated(laneCount: Int, frame: LuminanceFrame): BlobDetectionResult? {
         val normalized = laneCount.takeIf { it in SUPPORTED_STRIP_COUNTS } ?: return null
         expectedLaneCount = normalized
+        expectedLaneCountUpdatedAtNs = frame.timestampNs
         val targetLaneCount = manualLaneCount ?: normalized
 
         if (targetLaneCount == 1) {
@@ -227,12 +233,19 @@ class OpticalStripTracker : BlobDetector {
                         lockedModel = null
                         if (activeFlickerElsewhere) {
                             expectedLaneCount = null
+                            expectedLaneCountUpdatedAtNs = 0L
                         }
                         gridTracker.resetBackground()
                     } else {
+                        if (expectedLaneCount != null) {
+                            expectedLaneCountUpdatedAtNs = frame.timestampNs
+                        }
                         return lockedTracker.buildLockedResult(frame, current, effectiveExpectedLaneCount, manualMono)
                     }
                 } else {
+                    if (expectedLaneCount != null) {
+                        expectedLaneCountUpdatedAtNs = frame.timestampNs
+                    }
                     return lockedTracker.buildLockedResult(frame, current, effectiveExpectedLaneCount, manualMono)
                 }
             } else {
@@ -240,6 +253,18 @@ class OpticalStripTracker : BlobDetector {
                 lockedModel = null
                 gridTracker.resetBackground()
             }
+        }
+
+        // Expire stale auto-learned expectedLaneCount hints after prolonged unlocked idle so
+        // switching to a different lamp later does not stay constrained to an old lane count.
+        if (manualLaneCount == null &&
+            expectedLaneCount != null &&
+            expectedLaneCountUpdatedAtNs > 0L &&
+            frame.timestampNs > expectedLaneCountUpdatedAtNs &&
+            (frame.timestampNs - expectedLaneCountUpdatedAtNs) >= EXPECTED_LANE_HINT_TTL_NS
+        ) {
+            expectedLaneCount = null
+            expectedLaneCountUpdatedAtNs = 0L
         }
 
         // SEARCHING mode: acquire ONLY on temporal modulation / flickers (never static brightness).
@@ -250,6 +275,9 @@ class OpticalStripTracker : BlobDetector {
         )
         if (acquired != null) {
             lockedModel = acquired
+            if (expectedLaneCount != null) {
+                expectedLaneCountUpdatedAtNs = frame.timestampNs
+            }
             return lockedTracker.buildLockedResult(frame, acquired, effectiveExpectedLaneCount, manualMono)
         }
 
@@ -259,6 +287,7 @@ class OpticalStripTracker : BlobDetector {
     override fun reset() {
         lockedModel = null
         expectedLaneCount = null
+        expectedLaneCountUpdatedAtNs = 0L
         gridTracker.reset()
         discoveryListening = true
     }

@@ -4,7 +4,7 @@ import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.
 
 /**
  * Buffers per-slot (and shift-invariant 1-region cutout) RGB samples across Discovery v1 and the
- * 100 ms LOW handover, back-projects them onto the known 8-color discovery palette (`W, Y, C, M,
+ * 50 ms LOW handover, back-projects them onto the known 8-color discovery palette (`W, Y, C, M,
  * G, R, B, OFF`) to calibrate [RgbPrototypeDemapper], and converts per-frame RGB samples into
  * `3 * regionCount` payload stream values for [ParallelLaneDecoder].
  */
@@ -200,7 +200,7 @@ internal class RgbDiscoveryCalibrator {
     /**
      * Calibrates [rgbDemapper]'s per-region 8-color prototypes by back-projecting the buffered
      * per-slot RGB ring samples across all Discovery v1 cells (`W, Y, C, M, G, R`, plus `B` on
-     * weight-3 profiles) and the 100 ms LOW handover (`mask = 0`).
+     * weight-3 profiles) and the 50 ms LOW handover (`mask = 0`).
      */
     fun calibratePrototypesFromDiscovery(
         descriptor: DiscoveryDescriptor,
@@ -255,8 +255,8 @@ internal class RgbDiscoveryCalibrator {
         val handoverSumB = FloatArray(regionCount)
         var handoverCount = 0
 
-        val handoverInteriorStart = discDescriptorEndNs + 8_000_000L
-        val handoverInteriorEnd = discPayloadStartNs - 6_000_000L
+        val handoverInteriorStart = discDescriptorEndNs + (cellPeriodNs * 16L) / 100L
+        val handoverInteriorEnd = discPayloadStartNs - (cellPeriodNs * 12L) / 100L
 
         val tmpSlotR = FloatArray(maxOf(1, maxSlotCount))
         val tmpSlotG = FloatArray(maxOf(1, maxSlotCount))

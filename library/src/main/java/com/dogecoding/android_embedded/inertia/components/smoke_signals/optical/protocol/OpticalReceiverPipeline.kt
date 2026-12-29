@@ -31,15 +31,15 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Coordinates the per-frame optical demodulation pipeline on the camera analysis thread, gated
- * behind mandatory **Discovery v1** (`50,000 µs/cell`, 20 Hz, Direct NRZ + DC-balanced 4B/5B):
+ * behind mandatory **Discovery v1** (`25,000 µs/cell`, 40 Hz, Direct NRZ + DC-balanced 4B/5B):
  *
  * 1. `LuminanceFrame -> OpticalStripTracker (1D N-blob strip tracking) -> RoiBlobSampler (N-lane ROIs)`
  * 2. **Mandatory Discovery v1 ([FourBFiveBDecoder])** on aggregate brightness across
- *    participating blobs: `1 0 1 0 1 1 0` (7 cells = 350 ms) → 5-cell balanced 4B/5B Profile nibble
- *    (`0x00..0x06` mono `1..64` regions, `0x08..0x0E` RGB `1..64` regions) → 100 ms LOW handover.
+ *    participating blobs: `1 0 1 0 1 1 0` (7 cells = 175 ms) → 5-cell balanced 4B/5B Profile nibble
+ *    (`0x00..0x06` mono `1..64` regions, `0x08..0x0E` RGB `1..64` regions) → 50 ms LOW handover.
  *    RGB discovery HIGH cells cycle `W(7), Y(6), C(3), M(5), G(2), R(4), B(1)` for per-region
  *    8-color calibration via [RgbPrototypeDemapper].
- * 3. **Payload Dispatch** (100 ms after final profile cell ends):
+ * 3. **Payload Dispatch** (50 ms after final profile cell ends):
  *    - **1-Lane (`0x00`):** shared [FourBFiveBDecoder] → [OpticalPacketFramer] (`T`-terminated
  *      `[Opaque Payload][Fletcher-16 LE]`).
  *    - **Parallel / RGB:** [ParallelLaneDecoder] decodes `S` independent Direct-NRZ 4B/5B
@@ -330,8 +330,9 @@ class OpticalReceiverPipeline(
      * Called on every camera analysis frame from the camera background executor.
      */
     fun onFrame(frame: LuminanceFrame) {
-        val dtMs = if (lastFrameTimestampNs > 0L && frame.timestampNs > lastFrameTimestampNs) {
-            (frame.timestampNs - lastFrameTimestampNs) / 1_000_000f
+        val prevFrameTimestampNs = lastFrameTimestampNs
+        val dtMs = if (prevFrameTimestampNs > 0L && frame.timestampNs > prevFrameTimestampNs) {
+            (frame.timestampNs - prevFrameTimestampNs) / 1_000_000f
         } else {
             0f
         }
@@ -367,11 +368,14 @@ class OpticalReceiverPipeline(
         lockTracker.reconcileLockTransition(
             locked = locked,
             discoveryDecoder = discoveryDecoder,
-            blobDetector = blobDetector,
             blobSampler = blobSampler,
             onResetDiscoveryLaneCalibration = { resetDiscoveryLaneCalibration() },
             onParallelTrackingLost = { lostDetail ->
-                clearAllPartialDecodeState(clearRecent = false, clearLockedProfile = true)
+                clearAllPartialDecodeState(
+                    clearRecent = false,
+                    clearLockedProfile = true,
+                    clearExpectedLaneHint = false,
+                )
                 pipelineLastError = lostDetail
                 pipelineStatusStickyError = true
                 emitEvent(ScannerEventKind.TRACKING_LOST, "Tracking Lost", lostDetail)
@@ -390,7 +394,7 @@ class OpticalReceiverPipeline(
         // 2. Sample participating blobs & select Discovery v1 brightness source.
         var forwardSnapshot = blobSampler.sample(frame, samplingRegions)
         var usedSingleCutoutRgb = false
-        val lockedAggregateBrightness = if (locked != null && locked.regions.size == 1) {
+        var lockedAggregateBrightness = if (locked != null && locked.regions.size == 1) {
             if (frame.hasColorPlanes &&
                 cutoutSampler.sampleSingleLaneCutoutRgb(frame, locked.cutoutQuad, cutoutSampler.singleCutoutRgbOut)
             ) {
@@ -412,7 +416,7 @@ class OpticalReceiverPipeline(
             autoTrackingEnabled = autoTrackingEnabled,
             blobDetector = blobDetector,
             discoveryDecoder = discoveryDecoder,
-            lastFrameTimestampNs = lastFrameTimestampNs,
+            lastFrameTimestampNs = prevFrameTimestampNs,
         )
         lastAggregateBrightness = discoveryBrightness
 
@@ -514,13 +518,24 @@ class OpticalReceiverPipeline(
                             }
                             forwardSnapshot = blobSampler.sample(frame, samplingRegions)
                             channelCount = forwardSnapshot.channels.size
-                            usedSingleCutoutRgb = reLocked.regions.size == 1 &&
-                                frame.hasColorPlanes &&
-                                cutoutSampler.sampleSingleLaneCutoutRgb(
-                                    frame,
-                                    reLocked.cutoutQuad,
-                                    cutoutSampler.singleCutoutRgbOut,
-                                )
+                            usedSingleCutoutRgb = false
+                            lockedAggregateBrightness = if (reLocked.regions.size == 1) {
+                                if (frame.hasColorPlanes &&
+                                    cutoutSampler.sampleSingleLaneCutoutRgb(
+                                        frame,
+                                        reLocked.cutoutQuad,
+                                        cutoutSampler.singleCutoutRgbOut,
+                                    )
+                                ) {
+                                    usedSingleCutoutRgb = true
+                                    cutoutSampler.singleCutoutRgbOut[3]
+                                } else {
+                                    cutoutSampler.sampleSingleLaneCutoutBrightness(frame, reLocked.cutoutQuad)
+                                        ?: cutoutSampler.computeAggregateBrightness(forwardSnapshot)
+                                }
+                            } else {
+                                cutoutSampler.computeAggregateBrightness(forwardSnapshot)
+                            }
                             if (channelCount > 0) {
                                 captureChannelSamples(forwardSnapshot, usedSingleCutoutRgb)
                             }
@@ -579,7 +594,7 @@ class OpticalReceiverPipeline(
                 is FourBFiveBDecodeEvent.Failed -> handleDiscoveryFailed(decodeEvent)
             }
 
-            // Observe per-slot discovery levels, 8-state RGB descriptor cells, and 100 ms handover
+            // Observe per-slot discovery levels, 8-state RGB descriptor cells, and 50 ms handover
             // LOW interior AFTER `discoveryDecoder.process()` has advanced `cellStartNs` and `stage`.
             observePostDiscoveryFrame(
                 timestampNs = frame.timestampNs,
@@ -842,7 +857,7 @@ class OpticalReceiverPipeline(
     private fun handleDiscoveryFailed(decodeEvent: FourBFiveBDecodeEvent.Failed) {
         activeStreamStartedAtNs = 0L
         parallelLaneDecoder.reset()
-        lockTracker.onDiscoveryFailed(blobDetector)
+        lockTracker.onDiscoveryFailed()
         resetDiscoveryLaneCalibration()
         payloadCoordinator.resetAll(clearRecent = false)
         if (decodeEvent.notifyUser) {
@@ -1060,7 +1075,11 @@ class OpticalReceiverPipeline(
         title: String,
         diagTrace: String? = null,
     ) {
-        clearAllPartialDecodeState(clearRecent = false, clearLockedProfile = !lockTracker.wasTrackerLocked)
+        clearAllPartialDecodeState(
+            clearRecent = false,
+            clearLockedProfile = !lockTracker.wasTrackerLocked,
+            clearExpectedLaneHint = false,
+        )
         lastCaptureIdleActive = false
         pipelineLastError = reason
         pipelineStatusStickyError = true
@@ -1072,12 +1091,13 @@ class OpticalReceiverPipeline(
     private fun clearAllPartialDecodeState(
         clearRecent: Boolean = false,
         clearLockedProfile: Boolean = true,
+        clearExpectedLaneHint: Boolean = clearLockedProfile,
     ) {
         activeStreamStartedAtNs = 0L
         discoveryDecoder.reset()
         parallelLaneDecoder.reset()
         lockTracker.resetDiscoverySourceState(clearLockedProfile = clearLockedProfile)
-        if (clearLockedProfile) {
+        if (clearExpectedLaneHint) {
             blobDetector.setExpectedLaneCount(null)
         }
         resetDiscoveryLaneCalibration()

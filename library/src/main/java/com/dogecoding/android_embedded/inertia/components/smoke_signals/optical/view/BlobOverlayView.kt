@@ -479,7 +479,7 @@ class BlobOverlayView @JvmOverloads constructor(
             if (discoveryStage == DiscoveryStage.PAYLOAD_MONOCHROME ||
                 discoveryStage == DiscoveryStage.PAYLOAD_PARALLEL
             ) {
-                // Draw 5 crisp per-cell segments ticking every 50 ms so user sees live symbol rhythm on-target.
+                // Draw 5 crisp per-cell segments ticking every 25 ms so user sees live symbol rhythm on-target.
                 val cells = DiscoveryProtocol.CELLS_PER_GROUP
                 val segGap = 2.5f * density
                 val segWidth = ((actualWidth - segGap * (cells - 1)) / cells).coerceAtLeast(4f * density)

@@ -180,126 +180,126 @@ enum class OpticalProfile(
         laneCount = 1,
         laneLog2 = 0,
         modeByte = 0x00,
-        nominalBitsPerSecond = 16,
+        nominalBitsPerSecond = 32,
         label = "1-Lane",
-        displayName = "1-Lane 4B/5B (16 bps)",
+        displayName = "1-Lane 4B/5B (32 bps)",
         isRgb = false,
     ),
     LANES_2(
         laneCount = 2,
         laneLog2 = 1,
         modeByte = 0x01,
-        nominalBitsPerSecond = 32,
+        nominalBitsPerSecond = 64,
         label = "2-Lane",
-        displayName = "2-Lane 4B/5B (32 bps)",
+        displayName = "2-Lane 4B/5B (64 bps)",
         isRgb = false,
     ),
     LANES_4(
         laneCount = 4,
         laneLog2 = 2,
         modeByte = 0x02,
-        nominalBitsPerSecond = 64,
+        nominalBitsPerSecond = 128,
         label = "4-Lane",
-        displayName = "4-Lane 4B/5B (64 bps)",
+        displayName = "4-Lane 4B/5B (128 bps)",
         isRgb = false,
     ),
     LANES_8(
         laneCount = 8,
         laneLog2 = 3,
         modeByte = 0x03,
-        nominalBitsPerSecond = 128,
+        nominalBitsPerSecond = 256,
         label = "8-Lane",
-        displayName = "8-Lane 4B/5B (128 bps)",
+        displayName = "8-Lane 4B/5B (256 bps)",
         isRgb = false,
     ),
     LANES_16(
         laneCount = 16,
         laneLog2 = 4,
         modeByte = 0x04,
-        nominalBitsPerSecond = 256,
+        nominalBitsPerSecond = 512,
         label = "16-Lane",
-        displayName = "16-Lane 4B/5B (256 bps)",
+        displayName = "16-Lane 4B/5B (512 bps)",
         isRgb = false,
     ),
     LANES_32(
         laneCount = 32,
         laneLog2 = 5,
         modeByte = 0x05,
-        nominalBitsPerSecond = 512,
+        nominalBitsPerSecond = 1024,
         label = "32-Lane",
-        displayName = "32-Lane 4B/5B (512 bps)",
+        displayName = "32-Lane 4B/5B (1024 bps)",
         isRgb = false,
     ),
     LANES_64(
         laneCount = 64,
         laneLog2 = 6,
         modeByte = 0x06,
-        nominalBitsPerSecond = 1024,
+        nominalBitsPerSecond = 2048,
         label = "64-Lane",
-        displayName = "64-Lane 4B/5B (1024 bps)",
+        displayName = "64-Lane 4B/5B (2048 bps)",
         isRgb = false,
     ),
     RGB_1(
         laneCount = 1,
         laneLog2 = 0,
         modeByte = 0x08,
-        nominalBitsPerSecond = 48,
+        nominalBitsPerSecond = 96,
         label = "1-RGB",
-        displayName = "1-Region RGB 4B/5B (48 bps)",
+        displayName = "1-Region RGB 4B/5B (96 bps)",
         isRgb = true,
     ),
     RGB_2(
         laneCount = 2,
         laneLog2 = 1,
         modeByte = 0x09,
-        nominalBitsPerSecond = 96,
+        nominalBitsPerSecond = 192,
         label = "2-RGB",
-        displayName = "2-Region RGB 4B/5B (96 bps)",
+        displayName = "2-Region RGB 4B/5B (192 bps)",
         isRgb = true,
     ),
     RGB_4(
         laneCount = 4,
         laneLog2 = 2,
         modeByte = 0x0A,
-        nominalBitsPerSecond = 192,
+        nominalBitsPerSecond = 384,
         label = "4-RGB",
-        displayName = "4-Region RGB 4B/5B (192 bps)",
+        displayName = "4-Region RGB 4B/5B (384 bps)",
         isRgb = true,
     ),
     RGB_8(
         laneCount = 8,
         laneLog2 = 3,
         modeByte = 0x0B,
-        nominalBitsPerSecond = 384,
+        nominalBitsPerSecond = 768,
         label = "8-RGB",
-        displayName = "8-Region RGB 4B/5B (384 bps)",
+        displayName = "8-Region RGB 4B/5B (768 bps)",
         isRgb = true,
     ),
     RGB_16(
         laneCount = 16,
         laneLog2 = 4,
         modeByte = 0x0C,
-        nominalBitsPerSecond = 768,
+        nominalBitsPerSecond = 1536,
         label = "16-RGB",
-        displayName = "16-Region RGB 4B/5B (768 bps)",
+        displayName = "16-Region RGB 4B/5B (1536 bps)",
         isRgb = true,
     ),
     RGB_32(
         laneCount = 32,
         laneLog2 = 5,
         modeByte = 0x0D,
-        nominalBitsPerSecond = 1536,
+        nominalBitsPerSecond = 3072,
         label = "32-RGB",
-        displayName = "32-Region RGB 4B/5B (1536 bps)",
+        displayName = "32-Region RGB 4B/5B (3072 bps)",
         isRgb = true,
     ),
     RGB_64(
         laneCount = 64,
         laneLog2 = 6,
         modeByte = 0x0E,
-        nominalBitsPerSecond = 3072,
+        nominalBitsPerSecond = 6144,
         label = "64-RGB",
-        displayName = "64-Region RGB 4B/5B (3072 bps)",
+        displayName = "64-Region RGB 4B/5B (6144 bps)",
         isRgb = true,
     ),
     ;
@@ -353,22 +353,22 @@ object DiscoveryProtocol {
     const val RGB_CHANNELS_PER_REGION: Int = 3
     const val MAX_STREAM_COUNT: Int = MAX_LANE_COUNT * RGB_CHANNELS_PER_REGION
 
-    const val CELL_PERIOD_US: Long = 50_000L
+    const val CELL_PERIOD_US: Long = 25_000L
     const val CELL_PERIOD_NS: Long = CELL_PERIOD_US * 1_000L
-    const val PAYLOAD_HANDOVER_US: Long = 100_000L
+    const val PAYLOAD_HANDOVER_US: Long = 50_000L
     const val PAYLOAD_HANDOVER_NS: Long = PAYLOAD_HANDOVER_US * 1_000L
-    const val TRAILING_PAUSE_US: Long = 100_000L
+    const val TRAILING_PAUSE_US: Long = 50_000L
     const val TRAILING_PAUSE_NS: Long = TRAILING_PAUSE_US * 1_000L
-    const val DATA_IDLE_TIMEOUT_US: Long = 500_000L
+    const val DATA_IDLE_TIMEOUT_US: Long = 250_000L
     const val DATA_IDLE_TIMEOUT_NS: Long = DATA_IDLE_TIMEOUT_US * 1_000L
 
     /** Sync alternating cells before version hold: `1 0 1 0` (2 pairs = 4 cells). */
     const val SYNC_TOGGLE_CELLS: Int = 4
-    /** v1 prefix: `1 0 1 0 1 1 0` (7 cells = 350 ms). */
+    /** v1 prefix: `1 0 1 0 1 1 0` (7 cells = 175 ms). */
     const val PREFIX_CELLS: Int = 7
-    /** v1 profile: 1 balanced 4B/5B nibble (5 cells = 250 ms). */
+    /** v1 profile: 1 balanced 4B/5B nibble (5 cells = 125 ms). */
     const val PROFILE_CELLS: Int = 5
-    const val ENCODED_CELLS: Int = PREFIX_CELLS + PROFILE_CELLS // 12 cells = 600 ms
+    const val ENCODED_CELLS: Int = PREFIX_CELLS + PROFILE_CELLS // 12 cells = 300 ms
 
     const val CELLS_PER_GROUP: Int = 5
     const val BITS_PER_GROUP_PER_LANE: Int = 4

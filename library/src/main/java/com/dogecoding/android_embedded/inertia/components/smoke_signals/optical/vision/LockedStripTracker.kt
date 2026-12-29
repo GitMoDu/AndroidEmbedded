@@ -234,19 +234,49 @@ internal class LockedStripTracker(
         val envAlpha = (envDtMs / SLOT_BASELINE_TAU_MS).coerceIn(0.02f, 0.35f)
         var slotModulatedThisFrame = false
         var hasCleanDarkSlot = false
+        val trackRgbChannels = frame.hasColorPlanes
         for (i in 0 until slotCount) {
             val curC = slotContrast[i]
             if (curC < MIN_PEDESTAL_TRACK_CONTRAST * 0.5f) {
                 hasCleanDarkSlot = true
             }
+            val rgbPacked = if (trackRgbChannels) {
+                val sx = (if (model.slotLit[i]) slotMeasX[i] else model.slotX[i]).toInt()
+                val sy = (if (model.slotLit[i]) slotMeasY[i] else model.slotY[i]).toInt()
+                frame.sampleUprightRgb(sx, sy)
+            } else {
+                0
+            }
+            val curR = ((rgbPacked ushr 16) and 0xFF).toFloat()
+            val curG = ((rgbPacked ushr 8) and 0xFF).toFloat()
+            val curB = (rgbPacked and 0xFF).toFloat()
+
             if (!model.slotBaselineInitialized) {
                 model.slotBaseline[i] = curC
+                if (trackRgbChannels) {
+                    model.slotBaselineR[i] = curR
+                    model.slotBaselineG[i] = curG
+                    model.slotBaselineB[i] = curB
+                }
             } else {
-                if (abs(curC - model.slotBaseline[i]) >= MIN_LOCK_MOD_DELTA) {
+                var delta = abs(curC - model.slotBaseline[i])
+                if (trackRgbChannels) {
+                    val dr = abs(curR - model.slotBaselineR[i])
+                    val dg = abs(curG - model.slotBaselineG[i])
+                    val db = abs(curB - model.slotBaselineB[i])
+                    val rgbDelta = max(dr, max(dg, db))
+                    if (rgbDelta > delta) delta = rgbDelta
+                }
+                if (delta >= MIN_LOCK_MOD_DELTA) {
                     slotModulatedThisFrame = true
                     model.slotLastModulatedNs[i] = frame.timestampNs
                 }
                 model.slotBaseline[i] += (curC - model.slotBaseline[i]) * envAlpha
+                if (trackRgbChannels) {
+                    model.slotBaselineR[i] += (curR - model.slotBaselineR[i]) * envAlpha
+                    model.slotBaselineG[i] += (curG - model.slotBaselineG[i]) * envAlpha
+                    model.slotBaselineB[i] += (curB - model.slotBaselineB[i]) * envAlpha
+                }
             }
         }
         model.slotBaselineInitialized = true

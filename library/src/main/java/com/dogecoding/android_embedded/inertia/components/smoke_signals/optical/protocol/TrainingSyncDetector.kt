@@ -192,7 +192,9 @@ internal class TrainingSyncDetector(
         if (nextHigh != lastTrainEdgeHigh && dt in minTrainDt..maxTrainDt) {
             val expectedEdgeTs = trainAnchorEdgeTs + trainRunCount.toLong() * cellPeriodNs
             val errNs = edgeTs - expectedEdgeTs
-            if (abs(errNs) <= (cellPeriodNs * 65L) / 100L) {
+            val runningMeanOffsetNs = trainPhaseAccumNs / trainRunCount.toLong()
+            val errFromRunningMeanNs = errNs - runningMeanOffsetNs
+            if (abs(errFromRunningMeanNs) <= (cellPeriodNs * 65L) / 100L) {
                 trainPhaseAccumNs += errNs
                 if (nextHigh) {
                     trainRisingErrSum += errNs

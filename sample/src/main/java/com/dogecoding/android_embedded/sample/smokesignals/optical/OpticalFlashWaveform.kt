@@ -133,10 +133,10 @@ object OpticalBurstEncoder {
     /**
      * Encodes wire-format SmokeSignals Optical v1 frame bytes (`[payload][Fletcher-16 LE]` from
      * [OpticalProtocol.encodeFrameBytes]) into a timed 1-lane monochrome Discovery v1 waveform:
-     * 1. 12 discovery cells (`1 0 1 0 1 1 0` + 5-cell profile `0x0`) @ 50 ms/cell
-     * 2. 100 ms LOW handover guard (`PAYLOAD_HANDOVER_NS`)
-     * 3. `(wireBytes.size * 2 + 1) * 5` Direct-NRZ 4B/5B payload + `T` cells @ 50 ms/cell
-     * 4. 100 ms LOW trailing pause (`TRAILING_PAUSE_NS`)
+     * 1. 12 discovery cells (`1 0 1 0 1 1 0` + 5-cell profile `0x0`) @ 25 ms/cell
+     * 2. 50 ms LOW handover guard (`PAYLOAD_HANDOVER_NS`)
+     * 3. `(wireBytes.size * 2 + 1) * 5` Direct-NRZ 4B/5B payload + `T` cells @ 25 ms/cell
+     * 4. 50 ms LOW trailing pause (`TRAILING_PAUSE_NS`)
      */
     fun encodeMonochromeBurst(
         wireBytes: ByteArray,

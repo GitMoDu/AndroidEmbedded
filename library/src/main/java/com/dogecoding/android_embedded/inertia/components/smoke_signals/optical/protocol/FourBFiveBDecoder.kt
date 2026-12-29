@@ -14,7 +14,7 @@ enum class DiscoveryStage(val label: String) {
 
 /**
  * Events emitted by the shared Direct-NRZ 4B/5B decoder as it progresses through Discovery v1
- * (`1 0 1 0 1 1 0` + 5-cell Profile + 100 ms handover) and (for 1-lane `0x00`) monochrome payload symbols.
+ * (`1 0 1 0 1 1 0` + 5-cell Profile + 50 ms handover) and (for 1-lane `0x00`) monochrome payload symbols.
  */
 sealed interface FourBFiveBDecodeEvent {
     data object None : FourBFiveBDecodeEvent
@@ -108,10 +108,19 @@ class FourBFiveBDecoder(
     val hasActiveTrainingRun: Boolean
         get() = state == State.SEEK_TRAINING && trainingDetector.hasActiveTrainingRun
 
+    private val handoverEdgeMarginNs: Long
+        get() = (cellPeriodNs * 16L) / 100L
+    private val handoverEndMarginNs: Long
+        get() = (cellPeriodNs * 12L) / 100L
+    private val handoverMaxHighDurationNs: Long
+        get() = (cellPeriodNs * 30L) / 100L
+    private val handoverMaxFrameGapNs: Long
+        get() = (handoverPeriodNs * 90L) / 100L
+
     fun isInHandoverInterior(timestampNs: Long): Boolean =
         state == State.PAYLOAD_HANDOVER &&
-            timestampNs >= handoverStartNs + HANDOVER_EDGE_MARGIN_NS &&
-            timestampNs <= payloadStartNs - HANDOVER_END_MARGIN_NS
+            timestampNs >= handoverStartNs + handoverEdgeMarginNs &&
+            timestampNs <= payloadStartNs - handoverEndMarginNs
 
     fun notifyHandoverBrightnessScaleChanged() {
         if (state == State.PAYLOAD_HANDOVER) {
@@ -313,10 +322,11 @@ class FourBFiveBDecoder(
         }
 
         if (cellClock.lastTransitionNs > 0L && (timestampNs - cellClock.lastTransitionNs) >= dataIdleTimeoutNs) {
+            val timeoutMs = dataIdleTimeoutNs / 1_000_000L
             return failAndResetToSeek(
                 reason = when (state) {
-                    State.PAYLOAD_MONOCHROME -> "Monochrome payload timed out (no transition for 500 ms)"
-                    else -> "Discovery timed out (no transition for 500 ms)"
+                    State.PAYLOAD_MONOCHROME -> "Monochrome payload timed out (no transition for $timeoutMs ms)"
+                    else -> "Discovery timed out (no transition for $timeoutMs ms)"
                 },
                 notifyUser = state == State.READ_PROFILE || state == State.PAYLOAD_MONOCHROME,
             )
@@ -500,7 +510,7 @@ class FourBFiveBDecoder(
         val desc = activeDescriptor ?: return failAndResetToSeek("Missing descriptor in handover", notifyUser = false)
 
         val handoverMs = handoverPeriodNs / 1_000_000L
-        if (frameDt > HANDOVER_MAX_FRAME_GAP_NS) {
+        if (frameDt > handoverMaxFrameGapNs) {
             return failAndResetToSeek("Camera stalled during $handoverMs ms payload handover", notifyUser = true)
         }
 
@@ -508,13 +518,13 @@ class FourBFiveBDecoder(
             if (!handoverBrightnessScaleChanged) {
                 val mid = (lowLevel + highLevel) * 0.5f
                 val contrast = (highLevel - lowLevel).coerceAtLeast(minContrast)
-                val interiorStart = handoverStartNs + HANDOVER_EDGE_MARGIN_NS
-                val interiorEnd = payloadStartNs - HANDOVER_END_MARGIN_NS
+                val interiorStart = handoverStartNs + handoverEdgeMarginNs
+                val interiorEnd = payloadStartNs - handoverEndMarginNs
                 if (timestampNs in interiorStart..interiorEnd) {
                     if (brightness > mid + contrast * 0.22f) {
                         if (handoverHighStartNs < 0L) {
                             handoverHighStartNs = timestampNs
-                        } else if ((timestampNs - handoverHighStartNs) >= HANDOVER_MAX_HIGH_DURATION_NS) {
+                        } else if ((timestampNs - handoverHighStartNs) >= handoverMaxHighDurationNs) {
                             return failAndResetToSeek(
                                 reason = "Signal went HIGH during $handoverMs ms payload handover",
                                 notifyUser = true,
@@ -561,9 +571,5 @@ class FourBFiveBDecoder(
         private const val DEFAULT_MIN_CONTRAST = 0.08f
         private const val MAX_VERSION_HOLDS = 16
         private const val MAX_SYNC_ALTERNATIONS = 12
-        private const val HANDOVER_EDGE_MARGIN_NS = 8_000_000L
-        private const val HANDOVER_END_MARGIN_NS = 6_000_000L
-        private const val HANDOVER_MAX_HIGH_DURATION_NS = 15_000_000L
-        private const val HANDOVER_MAX_FRAME_GAP_NS = 90_000_000L
     }
 }

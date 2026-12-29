@@ -195,7 +195,24 @@ internal class NrzCellClock(
         val offset = timestampNs - cellStartNs
         val center = cellPeriodNs / 2L
         val distToCenter = abs(offset - center)
-        if (!cellHasSample || distToCenter < closestDistToCenter) {
+        val shouldReplace = if (!cellHasSample) {
+            true
+        } else {
+            val contrast = (highLevel - lowLevel).coerceAtLeast(minContrast)
+            val mid = (lowLevel + highLevel) * 0.5f
+            val newCertainty = abs(brightness - mid)
+            val oldCertainty = abs(closestSampleVal - mid)
+            val transitionZone = contrast * TRANSITION_CERTAINTY_FRAC
+            val edgeTieMarginNs = (cellPeriodNs * 14L) / 100L
+            when {
+                oldCertainty < transitionZone && newCertainty > oldCertainty &&
+                    distToCenter <= closestDistToCenter + edgeTieMarginNs -> true
+                newCertainty < transitionZone && oldCertainty >= transitionZone &&
+                    closestDistToCenter <= distToCenter + edgeTieMarginNs -> false
+                else -> distToCenter < closestDistToCenter
+            }
+        }
+        if (shouldReplace) {
             closestDistToCenter = distToCenter
             closestSampleVal = brightness
             cellHasSample = true
@@ -295,6 +312,7 @@ internal class NrzCellClock(
 
     companion object {
         private const val PLL_HYSTERESIS_FRAC = 0.14f
+        private const val TRANSITION_CERTAINTY_FRAC = 0.28f
 
         internal fun interpolateCrossingNs(
             prevTs: Long,
