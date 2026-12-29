@@ -14,6 +14,15 @@
     <string name="scanner_debug_on">Debug On</string>
     <string name="scanner_debug_off">Debug Off</string>
     <string name="scanner_reset">Reset</string>
+    <string name="scanner_last_result">Show last captured packet</string>
+    <string name="scanner_result_title">Packet Captured</string>
+    <string name="scanner_result_title_warning">Packet Warning</string>
+    <string name="scanner_result_title_error">Error Report</string>
+    <string name="scanner_result_close">Close</string>
+    <string name="scanner_result_close_glyph">✕</string>
+    <string name="scanner_result_copy">Copy</string>
+    <string name="scanner_result_copied">Packet copied to clipboard</string>
+    <string name="scanner_result_scan_again">Scan Again</string>
     <string name="scanner_shutter_auto">Auto</string>
     <string name="scanner_exposure_default">Exposure: Auto</string>
     <string name="scanner_exposure_darker">− Darker</string>

@@ -1,7 +1,5 @@
 package com.dogecoding.android_embedded.sample.smokesignals.optical
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Typeface
 import android.os.Bundle
@@ -10,12 +8,10 @@ import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.Gravity
-import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.Lifecycle
@@ -33,7 +29,6 @@ import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.ui.OpticalScannerConfig
 import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.ui.OpticalScannerFragment
 import com.dogecoding.android_embedded.sample.R
-import com.dogecoding.android_embedded.sample.databinding.ViewSamplePacketCardBinding
 import com.dogecoding.android_embedded.sample.navigateBack
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -56,7 +51,7 @@ data class SamplePacketUiState(
     val detailsText: String = "",
     val copyText: String = "",
     val severity: SamplePacketSeverity = SamplePacketSeverity.NORMAL,
-    val isVisible: Boolean = false,
+    val hasPacket: Boolean = false,
 )
 
 class SamplePacketInspectorViewModel : ViewModel() {
@@ -79,7 +74,7 @@ class SamplePacketInspectorViewModel : ViewModel() {
             detailsText = detailsText,
             copyText = copyText,
             severity = severity,
-            isVisible = true,
+            hasPacket = true,
         )
     }
 
@@ -91,15 +86,17 @@ class SamplePacketInspectorViewModel : ViewModel() {
 /**
  * Sample firmware-bench scanner built on top of [OpticalScannerFragment].
  *
- * Adds a raw Layer 1 packet inspector card (Fletcher-16 wire metadata, auto-parsed
- * [CompactFieldStreamDocument] tree with dedicated rendering for [CfsErrorReport] and any CFS
- * document containing a `LogEntries` field, printable UTF-8, plus selectable hex bytes) and a
- * top-bar `RST` action to clear debug buffers and the packet card.
+ * When a Layer 1 packet is captured, pauses live scanning and launches
+ * [SamplePacketResultDialogFragment] to display the full Fletcher-16 wire metadata, auto-parsed
+ * [CompactFieldStreamDocument] tree (with dedicated rendering for [CfsErrorReport] and any CFS
+ * document containing a `LogEntries` field), printable UTF-8, and raw hex bytes in a scrollable,
+ * copyable pop-up. Scanning resumes automatically when the pop-up is dismissed, and a top-bar
+ * `LAST` chip lets the user reopen the most recent reading at any time.
  */
 class SampleOpticalScannerFragment : OpticalScannerFragment() {
 
     private val inspectorViewModel: SamplePacketInspectorViewModel by viewModels()
-    private var packetCardBinding: ViewSamplePacketCardBinding? = null
+    private var lastPacketButton: TextView? = null
     private val timeFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
 
     override val scannerConfig: OpticalScannerConfig = OpticalScannerConfig(
@@ -119,13 +116,29 @@ class SampleOpticalScannerFragment : OpticalScannerFragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+
+        childFragmentManager.setFragmentResultListener(
+            SamplePacketResultDialogFragment.RESULT_KEY,
+            viewLifecycleOwner,
+        ) { _, _ ->
+            setScanningPaused(false)
+            refreshScannerHud()
+        }
+
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 inspectorViewModel.packetState.collect { state ->
-                    renderPacketCard(state)
+                    lastPacketButton?.visibility = if (state.hasPacket) View.VISIBLE else View.GONE
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val showingResult =
+            childFragmentManager.findFragmentByTag(SamplePacketResultDialogFragment.TAG) != null
+        setScanningPaused(showingResult)
     }
 
     override fun onNavigateBack() {
@@ -135,6 +148,35 @@ class SampleOpticalScannerFragment : OpticalScannerFragment() {
     override fun onConfigureTopBarActions(container: LinearLayout) {
         val ctx = requireContext()
         val density = resources.displayMetrics.density
+        val padH = (8 * density).toInt()
+
+        val lastButton = TextView(ctx).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                (30 * density).toInt(),
+            ).apply {
+                marginEnd = (4 * density).toInt()
+            }
+            setBackgroundResource(LibraryR.drawable.optical_scanner_bg_pill_chip)
+            isClickable = true
+            isFocusable = true
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(padH, 0, padH, 0)
+            text = "LAST"
+            contentDescription = getString(R.string.scanner_last_result)
+            setTextColor(ContextCompat.getColor(ctx, LibraryR.color.optical_scanner_accent_cyan))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            visibility = if (inspectorViewModel.packetState.value.hasPacket) View.VISIBLE else View.GONE
+            setOnClickListener {
+                if (inspectorViewModel.packetState.value.hasPacket) {
+                    showPacketResultDialog()
+                }
+            }
+        }
+        lastPacketButton = lastButton
+        container.addView(lastButton)
+
         val resetButton = TextView(ctx).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -147,7 +189,6 @@ class SampleOpticalScannerFragment : OpticalScannerFragment() {
             isFocusable = true
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             gravity = Gravity.CENTER
-            val padH = (8 * density).toInt()
             setPadding(padH, 0, padH, 0)
             text = "RST"
             contentDescription = getString(R.string.scanner_reset)
@@ -160,34 +201,6 @@ class SampleOpticalScannerFragment : OpticalScannerFragment() {
         }
         container.addView(resetButton)
     }
-
-    override fun onCreateCaptureCardView(
-        inflater: LayoutInflater,
-        container: ViewGroup,
-    ): View {
-        val cardBinding = ViewSamplePacketCardBinding.inflate(inflater, container, false)
-        packetCardBinding = cardBinding
-
-        cardBinding.btnDismissPacket.setOnClickListener {
-            inspectorViewModel.clear()
-        }
-        cardBinding.btnCopyPacket.setOnClickListener {
-            val state = inspectorViewModel.packetState.value
-            if (!state.isVisible) return@setOnClickListener
-            val clipboard =
-                requireContext().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.setPrimaryClip(
-                ClipData.newPlainText(
-                    "SmokeSignals Packet",
-                    state.copyText,
-                ),
-            )
-            Toast.makeText(requireContext(), "Packet copied to clipboard", Toast.LENGTH_SHORT).show()
-        }
-        return cardBinding.root
-    }
-
-    override fun isCaptureCardVisible(): Boolean = inspectorViewModel.packetState.value.isVisible
 
     override fun onPacketCaptured(
         packet: CapturedOpticalPacket,
@@ -289,49 +302,24 @@ class SampleOpticalScannerFragment : OpticalScannerFragment() {
             copyText = copyText,
             severity = severity,
         )
+        showPacketResultDialog()
     }
 
     override fun onDestroyView() {
         super.onDestroyView()
-        packetCardBinding = null
+        lastPacketButton = null
     }
 
-    private fun renderPacketCard(state: SamplePacketUiState) {
-        val cardBinding = packetCardBinding ?: return
-        if (state.isVisible) {
-            val ctx = cardBinding.root.context
-            val accentColorRes = when (state.severity) {
-                SamplePacketSeverity.ERROR -> LibraryR.color.optical_scanner_accent_coral
-                SamplePacketSeverity.WARNING -> LibraryR.color.optical_scanner_accent_amber
-                SamplePacketSeverity.NORMAL -> LibraryR.color.optical_scanner_accent_green
-            }
-            val accentColor = ContextCompat.getColor(ctx, accentColorRes)
-
-            cardBinding.cardPacketInspector.strokeColor = accentColor
-            cardBinding.tvPacketSummaryHeader.setTextColor(accentColor)
-            cardBinding.tvPacketSummaryHeader.text = state.headerText
-
-            if (state.badgeText != null) {
-                cardBinding.tvPacketBadge.setTextColor(accentColor)
-                cardBinding.tvPacketBadge.text = state.badgeText
-                cardBinding.tvPacketBadge.visibility = View.VISIBLE
-            } else {
-                cardBinding.tvPacketBadge.visibility = View.GONE
-            }
-
-            if (state.logEntriesText != null) {
-                cardBinding.tvPacketLogEntries.text = state.logEntriesText
-                cardBinding.tvPacketLogEntries.visibility = View.VISIBLE
-            } else {
-                cardBinding.tvPacketLogEntries.visibility = View.GONE
-            }
-
-            cardBinding.tvPacketDetails.text = state.detailsText
-            cardBinding.cardPacketInspector.visibility = View.VISIBLE
-        } else {
-            cardBinding.cardPacketInspector.visibility = View.GONE
+    private fun showPacketResultDialog() {
+        setScanningPaused(true)
+        if (childFragmentManager.isStateSaved) return
+        if (childFragmentManager.findFragmentByTag(SamplePacketResultDialogFragment.TAG) != null) {
+            return
         }
-        refreshScannerHud()
+        SamplePacketResultDialogFragment().show(
+            childFragmentManager,
+            SamplePacketResultDialogFragment.TAG,
+        )
     }
 
     private fun buildErrorReportBadge(report: CfsErrorReport): String = buildString {
