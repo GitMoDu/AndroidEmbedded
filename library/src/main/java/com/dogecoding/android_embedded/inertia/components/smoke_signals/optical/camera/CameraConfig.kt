@@ -16,8 +16,9 @@ import android.util.Range
  * - Automatic full-minimum EV bias fallback when hardware lacks `MANUAL_SENSOR`.
  */
 data class CameraConfig(
-    val targetFps: Int = 60,
+    val targetFps: Int = DEFAULT_MIN_REQUIRED_FPS,
     val preferredMaxFps: Int = DEFAULT_PREFERRED_MAX_FPS,
+    val minRequiredFps: Int = DEFAULT_MIN_REQUIRED_FPS,
     val analysisWidth: Int = 640,
     val analysisHeight: Int = 360,
     val manualExposureEnabled: Boolean = true,
@@ -27,6 +28,13 @@ data class CameraConfig(
     val zoomFactor: Int = DEFAULT_ZOOM_FACTOR,
 ) {
     companion object {
+        /**
+         * Minimum capture frame rate required to sample the 40 Hz (`25 ms/cell`) SmokeSignals
+         * Optical clock reliably (`>= 1.5 frames/cell`). 30 fps capture is rejected.
+         */
+        const val DEFAULT_MIN_REQUIRED_FPS: Int = 60
+        const val MIN_USABLE_MEASURED_FPS: Float = 54f
+        const val MAX_USABLE_FRAME_DT_NS: Long = 28_000_000L
         const val DEFAULT_PREFERRED_MAX_FPS: Int = 120
         const val DEFAULT_ZOOM_FACTOR: Int = 1
         const val MAX_INTEGER_ZOOM: Int = 4
@@ -179,6 +187,8 @@ data class CameraTelemetry(
     val appliedFpsRange: Range<Int>? = null,
     val supports60Fps: Boolean = false,
     val supportsHighFps: Boolean = false,
+    val unsupportedFps: Boolean = false,
+    val maxSupportedFps: Int = 0,
     val supportsManualExposure: Boolean = false,
     val manualExposureActive: Boolean = false,
     val autoExposureRangingActive: Boolean = false,

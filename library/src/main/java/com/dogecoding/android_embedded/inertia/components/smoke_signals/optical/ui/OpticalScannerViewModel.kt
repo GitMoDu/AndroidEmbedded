@@ -131,6 +131,18 @@ open class OpticalScannerViewModel : ViewModel() {
         initialValue = OpticalScannerUiState(),
     )
 
+    private var userPausedScanning: Boolean = false
+
+    init {
+        viewModelScope.launch {
+            cameraController.telemetry.collect { cam ->
+                if (cam.unsupportedFps) {
+                    pipeline.setArmed(false)
+                }
+            }
+        }
+    }
+
     fun bindCamera(
         context: Context,
         lifecycleOwner: LifecycleOwner,
@@ -146,15 +158,23 @@ open class OpticalScannerViewModel : ViewModel() {
                 lifecycleOwner = lifecycleOwner,
                 surfaceProvider = surfaceProvider,
                 config = CameraConfig(
-                    targetFps = 60,
+                    targetFps = CameraConfig.DEFAULT_MIN_REQUIRED_FPS,
+                    minRequiredFps = CameraConfig.DEFAULT_MIN_REQUIRED_FPS,
                     manualExposureEnabled = prefs.dampenedManualCapture,
                     manualExposureTimeNs = preset.shutterUs * 1_000L,
                     autoNegativeEvBias = true,
                     zoomFactor = prefs.zoomFactor,
                 ),
             )
-            if (prefs.dampenedManualCapture && prefs.manualExposureUserSelected) {
-                cameraController.setManualExposurePreset(prefs.exposurePresetIndex)
+            if (cameraController.telemetry.value.unsupportedFps) {
+                pipeline.setArmed(false)
+            } else {
+                if (!userPausedScanning && pipeline.state.value.status == ReceiverStatus.DISARMED) {
+                    pipeline.setArmed(true)
+                }
+                if (prefs.dampenedManualCapture && prefs.manualExposureUserSelected) {
+                    cameraController.setManualExposurePreset(prefs.exposurePresetIndex)
+                }
             }
         }
     }
@@ -170,9 +190,11 @@ open class OpticalScannerViewModel : ViewModel() {
      * automatically resuming continuous scanning when unpaused.
      */
     fun setScanningPaused(paused: Boolean) {
+        userPausedScanning = paused
+        cameraController.setFpsGuardPaused(paused)
         if (paused) {
             pipeline.setArmed(false)
-        } else {
+        } else if (!cameraController.telemetry.value.unsupportedFps) {
             val currentlyPaused = pipeline.state.value.status == ReceiverStatus.DISARMED
             if (currentlyPaused) {
                 pipeline.setArmed(true)

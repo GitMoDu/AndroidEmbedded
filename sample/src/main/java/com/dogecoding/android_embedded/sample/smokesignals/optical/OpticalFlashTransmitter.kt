@@ -8,10 +8,12 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.protocol.DiscoveryProtocol
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.LockSupport
 import kotlin.math.abs
@@ -41,8 +43,66 @@ data class FlashTransmitterState(
     val lastTransitionErrorMs: Float = 0f,
     val maxTransitionJitterMs: Float = 0f,
     val lastHalCallMs: Float = 0f,
+    val maxHalCallMs: Float = 0f,
+    val flashHalTooSlow: Boolean = false,
     val errorMessage: String? = null,
 )
+
+/**
+ * Pure-Kotlin runtime guard that detects when the device's physical torch HAL (`setTorchMode` /
+ * `turnOnTorchWithStrengthLevel`) blocks longer than the optical cell period and causes cumulative
+ * schedule overrun (making the transmitted waveform un-decodable).
+ *
+ * Requires [maxConsecutiveOverruns] consecutive transitions whose wake lag exceeds half a cell
+ * period (`0.5 * cellPeriodMs`), so isolated OS scheduling hiccups never false-trip while a
+ * persistently slow torch HAL (e.g. 65 ms OFF teardown on a 25 ms cell clock) aborts cleanly
+ * within the first ~200 ms of discovery.
+ */
+internal class FlashTimingOverrunGuard(
+    cellPeriodMs: Float = DiscoveryProtocol.CELL_PERIOD_US / 1_000f,
+    private val maxConsecutiveOverruns: Int = DEFAULT_MAX_CONSECUTIVE_OVERRUNS,
+) {
+    val overrunThresholdMs: Float = cellPeriodMs * OVERRUN_CELL_FRACTION
+
+    var consecutiveOverruns: Int = 0
+        private set
+    var peakHalCallMs: Float = 0f
+        private set
+    var peakLagMs: Float = 0f
+        private set
+
+    fun reset() {
+        consecutiveOverruns = 0
+        peakHalCallMs = 0f
+        peakLagMs = 0f
+    }
+
+    /**
+     * Records a physical transition's schedule lag (`wakeNs - targetNs`) and blocking HAL call
+     * duration. Returns `true` if the torch HAL is persistently too slow to maintain the optical
+     * clock and transmission should abort.
+     */
+    fun recordTransition(scheduleLagMs: Float, halCallMs: Float): Boolean {
+        if (halCallMs > peakHalCallMs) {
+            peakHalCallMs = halCallMs
+        }
+        val absLag = abs(scheduleLagMs)
+        if (absLag > peakLagMs) {
+            peakLagMs = absLag
+        }
+        if (scheduleLagMs > overrunThresholdMs) {
+            consecutiveOverruns++
+        } else {
+            consecutiveOverruns = 0
+        }
+        return consecutiveOverruns >= maxConsecutiveOverruns
+    }
+
+    companion object {
+        const val OVERRUN_CELL_FRACTION: Float = 0.5f
+        const val DEFAULT_MAX_CONSECUTIVE_OVERRUNS: Int = 3
+    }
+}
 
 /**
  * Drives the phone's rear camera flash (Camera2 Torch API) with drift-free monotonic timing
@@ -121,7 +181,13 @@ class OpticalFlashTransmitter(
         if (!effective && lastAppliedTorchOn) {
             applyTorchHardware(enabled = false)
         }
-        _state.update { it.copy(usePhysicalFlash = effective) }
+        _state.update {
+            it.copy(
+                usePhysicalFlash = effective,
+                flashHalTooSlow = if (!effective) false else it.flashHalTooSlow,
+                errorMessage = if (!effective) null else it.errorMessage,
+            )
+        }
     }
 
     fun setTorchStrengthLevel(level: Int) {
@@ -160,6 +226,8 @@ class OpticalFlashTransmitter(
                 lastTransitionErrorMs = 0f,
                 maxTransitionJitterMs = 0f,
                 lastHalCallMs = 0f,
+                maxHalCallMs = 0f,
+                flashHalTooSlow = false,
                 errorMessage = null,
             )
         }
@@ -298,8 +366,9 @@ class OpticalFlashTransmitter(
             // Non-fatal if thread priority adjustment is denied
         }
 
+        val cellPeriodMs = (waveform.segments.firstOrNull()?.durationNs ?: DiscoveryProtocol.CELL_PERIOD_NS) / 1_000_000f
+        val overrunGuard = FlashTimingOverrunGuard(cellPeriodMs = cellPeriodMs)
         var burstsCompleted = 0
-        var maxJitterMs = 0f
 
         try {
             // Establish a clean LOW baseline before the first discovery edge.
@@ -312,6 +381,11 @@ class OpticalFlashTransmitter(
             while (!stopRequested.get()) {
                 val burstStartNs = System.nanoTime()
                 var logicalLevel = false
+                var maxJitterMs = 0f
+                var maxHalMs = 0f
+                var lastErrMs = 0f
+                var lastHalMs = 0f
+                overrunGuard.reset()
 
                 for (seg in waveform.segments) {
                     if (stopRequested.get()) return
@@ -319,12 +393,13 @@ class OpticalFlashTransmitter(
                     if (!waitUntil(targetNs)) return
 
                     val isPhysicalTransition = seg.levelHigh != logicalLevel
-                    var transitionErrMs = _state.value.lastTransitionErrorMs
-                    var halMs = _state.value.lastHalCallMs
+                    var transitionErrMs = lastErrMs
+                    var halMs = lastHalMs
 
                     if (isPhysicalTransition) {
                         val wakeNs = System.nanoTime()
                         transitionErrMs = (wakeNs - targetNs) / 1_000_000f
+                        lastErrMs = transitionErrMs
                         val absErr = abs(transitionErrMs)
                         if (absErr > maxJitterMs) {
                             maxJitterMs = absErr
@@ -334,7 +409,36 @@ class OpticalFlashTransmitter(
                             val halStartNs = System.nanoTime()
                             val ok = applyTorchHardware(seg.levelHigh)
                             halMs = (System.nanoTime() - halStartNs) / 1_000_000f
+                            lastHalMs = halMs
+                            if (halMs > maxHalMs) {
+                                maxHalMs = halMs
+                            }
                             if (!ok) return
+
+                            if (overrunGuard.recordTransition(transitionErrMs, halMs)) {
+                                val peakHal = overrunGuard.peakHalCallMs
+                                _state.update {
+                                    it.copy(
+                                        phase = seg.phase,
+                                        lampHigh = false,
+                                        currentCellIndex = seg.cellIndex,
+                                        lastTransitionErrorMs = transitionErrMs,
+                                        maxTransitionJitterMs = maxJitterMs,
+                                        lastHalCallMs = halMs,
+                                        maxHalCallMs = peakHal,
+                                        flashHalTooSlow = true,
+                                        errorMessage = String.format(
+                                            Locale.US,
+                                            "Rear flash HAL is too slow for the %.0f ms (40 Hz) clock " +
+                                                "(HAL up to %.1f ms, lag %.1f ms). Turn off Rear Flash to transmit via screen.",
+                                            cellPeriodMs,
+                                            peakHal,
+                                            transitionErrMs,
+                                        ),
+                                    )
+                                }
+                                return
+                            }
                         }
                         logicalLevel = seg.levelHigh
                     }
@@ -355,6 +459,7 @@ class OpticalFlashTransmitter(
                             lastTransitionErrorMs = transitionErrMs,
                             maxTransitionJitterMs = maxJitterMs,
                             lastHalCallMs = halMs,
+                            maxHalCallMs = maxHalMs,
                         )
                     }
                 }

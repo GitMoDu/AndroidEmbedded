@@ -6,6 +6,8 @@ import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.util.Range
 import android.util.Size
@@ -33,8 +35,12 @@ import kotlin.math.abs
 import kotlin.math.min
 
 /**
- * Manages the CameraX lifecycle for high-FPS (`> 60 fps` when supported, else `60 fps`) dampened
- * optical capture.
+ * Manages high-FPS (`>= 60 fps`, up to `120+ fps`) dampened CameraX optical capture (`Preview` +
+ * `YUV_420_888` `ImageAnalysis`) with `minFrameDuration`-aware low-resolution stream ranking.
+ *
+ * Strictly enforces `>= config.minRequiredFps` (60 fps) both before binding (AE FPS range and
+ * `YUV_420_888` stream frame duration) and via a runtime sustained low-FPS / stall guard so
+ * 30 fps or stuttering capture is never silently allowed for the 40 Hz optical clock.
  */
 class CameraCaptureController(
     private val onLuminanceFrame: (LuminanceFrame) -> Unit,
@@ -45,13 +51,23 @@ class CameraCaptureController(
         }
     }
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     private val _telemetry = MutableStateFlow(CameraTelemetry())
     val telemetry: StateFlow<CameraTelemetry> = _telemetry.asStateFlow()
 
     private val exposureController = CameraExposureController(_telemetry)
+    private val lowFpsGuard = LowFpsGuard()
 
+    private var activeCameraProvider: ProcessCameraProvider? = null
     private var boundCamera: Camera? = null
     private var gyroTracker: GyroMotionTracker? = null
+
+    @Volatile
+    private var activeMinRequiredFps: Int = CameraConfig.DEFAULT_MIN_REQUIRED_FPS
+
+    @Volatile
+    private var fpsGuardPaused: Boolean = false
 
     @Volatile
     private var viewportWidth: Int = 0
@@ -111,6 +127,13 @@ class CameraCaptureController(
         viewportHeight = height
     }
 
+    fun setFpsGuardPaused(paused: Boolean) {
+        fpsGuardPaused = paused
+        if (!paused) {
+            lowFpsGuard.reset()
+        }
+    }
+
     @OptIn(ExperimentalCamera2Interop::class)
     suspend fun bind(
         context: Context,
@@ -119,11 +142,16 @@ class CameraCaptureController(
         config: CameraConfig = CameraConfig(),
     ) {
         try {
+            stopActiveCapture()
+            lowFpsGuard.reset()
+            activeMinRequiredFps = config.minRequiredFps
+
             val appContext = context.applicationContext
             val gyro = gyroTracker ?: GyroMotionTracker(appContext).also { gyroTracker = it }
             gyro.start()
 
             val cameraProvider = ProcessCameraProvider.getInstance(appContext).await()
+            activeCameraProvider = cameraProvider
             val cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
 
             val selectedFpsRange = CameraStreamSelector.selectBestFpsRange(
@@ -131,169 +159,48 @@ class CameraCaptureController(
                 cameraSelector = cameraSelector,
                 config = config,
             )
-            val effectiveFps = (selectedFpsRange?.upper ?: config.targetFps).coerceAtLeast(30)
-            val targetFrameDurationNs = 1_000_000_000L / effectiveFps.toLong()
-            Log.i(
-                TAG,
-                "Selected FPS range=$selectedFpsRange effectiveFps=$effectiveFps targetFrameDurationNs=$targetFrameDurationNs",
+            val normalMaxFps = selectedFpsRange?.upper ?: 0
+            val minRequiredFps = config.minRequiredFps
+            val streamMap = CameraStreamSelector.getNormalCameraStreamMap(cameraProvider, cameraSelector)
+            val yuvSupportsRequiredFps = CameraStreamSelector.hasYuvSizeSupportingFps(
+                streamMap = streamMap,
+                requiredFps = minRequiredFps,
             )
 
-            CameraStreamSelector.calibrateGyroFov(cameraProvider, cameraSelector, gyro)
-
-            val targetAspectRatio = CameraStreamSelector.selectPreferredAnalysisAspectRatio(
-                cameraProvider = cameraProvider,
-                cameraSelector = cameraSelector,
-                config = config,
-            )
-            val aspectStrategy = if (targetAspectRatio != null && abs(targetAspectRatio - 16f / 9f) <= 0.08f) {
-                AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
-            } else {
-                AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
-            }
-
-            val previewSelectorBuilder = ResolutionSelector.Builder()
-                .setAspectRatioStrategy(aspectStrategy)
-            if (targetAspectRatio != null) {
-                previewSelectorBuilder.setResolutionFilter { supportedSizes, _ ->
-                    val ranked = CameraStreamSelector.rankPreviewSizesForAspect(
-                        supportedSizes = supportedSizes,
-                        targetAspectRatio = targetAspectRatio,
-                    )
-                    Log.i(
-                        TAG,
-                        "Preview sizes (${supportedSizes.size}, targetAspect=${"%.3f".format(targetAspectRatio)}) -> ranked top=${ranked.take(4)}",
-                    )
-                    ranked
-                }
-            }
-
-            val previewBuilder = Preview.Builder()
-                .setResolutionSelector(previewSelectorBuilder.build())
-            selectedFpsRange?.let { fpsRange ->
-                Camera2Interop.Extender(previewBuilder)
-                    .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
-            }
-            val preview = previewBuilder.build().apply {
-                this.surfaceProvider = surfaceProvider
-            }
-
-            val resolutionSelector = ResolutionSelector.Builder()
-                .setAspectRatioStrategy(aspectStrategy)
-                .setResolutionFilter { supportedSizes, _ ->
-                    val ranked = CameraStreamSelector.rankAnalysisSizes(
-                        supportedSizes = supportedSizes,
-                        targetShortSidePx = min(config.analysisWidth, config.analysisHeight),
-                    )
-                    Log.i(
-                        TAG,
-                        "Analysis YUV sizes (${supportedSizes.size}) -> ranked top=${ranked.take(4)}",
-                    )
-                    ranked
-                }
-                .build()
-
-            val analysisBuilder = ImageAnalysis.Builder()
-                .setResolutionSelector(resolutionSelector)
-                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
-                .setBackpressureStrategy(ImageAnalysis.STRATEGY_BLOCK_PRODUCER)
-                .setImageQueueDepth(6)
-
-            val analysisExtender = Camera2Interop.Extender(analysisBuilder)
-                .setSessionCaptureCallback(captureResultCallback)
-            selectedFpsRange?.let { fpsRange ->
-                analysisExtender.setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
-            }
-            lastLoggedCaptureSummary = null
-
-            val imageAnalysis = analysisBuilder.build().apply {
-                setAnalyzer(
-                    analysisExecutor,
-                    OpticalFrameAnalyzer(
-                        onLuminanceFrame = onLuminanceFrame,
-                        onFrameMetrics = { fps, w, h ->
-                            _telemetry.update {
-                                it.copy(
-                                    measuredFps = fps,
-                                    analysisResolution = "${w}x${h}",
-                                )
-                            }
-                        },
-                        viewportSizeProvider = { viewportWidth to viewportHeight },
-                        gyroDeltaProvider = { rot -> gyro.consumeFrameDelta(rot) },
-                    ),
+            if (normalMaxFps >= minRequiredFps && selectedFpsRange != null && yuvSupportsRequiredFps) {
+                bindNormalCameraX(
+                    cameraProvider = cameraProvider,
+                    cameraSelector = cameraSelector,
+                    lifecycleOwner = lifecycleOwner,
+                    surfaceProvider = surfaceProvider,
+                    gyro = gyro,
+                    config = config,
+                    selectedFpsRange = selectedFpsRange,
+                    streamMap = streamMap,
                 )
+                return
             }
 
             cameraProvider.unbindAll()
-            val camera = cameraProvider.bindToLifecycle(
-                lifecycleOwner,
-                cameraSelector,
-                preview,
-                imageAnalysis,
-            )
-            Log.i(
-                TAG,
-                "Bound streams: preview=${preview.resolutionInfo?.resolution} analysis=${imageAnalysis.resolutionInfo?.resolution}",
-            )
-            boundCamera = camera
-
-            val exposureInit = exposureController.initializeForBoundCamera(
-                camera = camera,
-                config = config,
-                selectedFpsRange = selectedFpsRange,
-                targetFrameDurationNs = targetFrameDurationNs,
-            )
-
-            val zoomStateValue = camera.cameraInfo.zoomState.value
-            val minZoom = zoomStateValue?.minZoomRatio ?: 1f
-            val maxZoom = zoomStateValue?.maxZoomRatio ?: 1f
-            val intZooms = CameraStreamSelector.computeAvailableIntegerZooms(
-                minZoomRatio = minZoom,
-                maxZoomRatio = maxZoom,
-                maxCap = CameraConfig.MAX_INTEGER_ZOOM,
-            )
-            availableIntegerZooms = intZooms
-            val initialZoom = CameraStreamSelector.nearestIntegerZoom(config.zoomFactor.toFloat(), intZooms)
-            currentZoomFactor = initialZoom
-            lastConfirmedZoomRatio = initialZoom.toFloat()
-            gyro.setZoomRatio(initialZoom.toFloat())
-            if (initialZoom > 1 || (zoomStateValue != null && abs(zoomStateValue.zoomRatio - initialZoom.toFloat()) > 0.02f)) {
-                camera.cameraControl.setZoomRatio(initialZoom.toFloat())
+            boundCamera = null
+            val reason = if (normalMaxFps >= minRequiredFps && !yuvSupportsRequiredFps) {
+                "This camera does not expose any YUV analysis stream capable of $minRequiredFps fps (required for the 40 Hz SmokeSignals Optical clock)."
+            } else {
+                buildUnsupportedFpsMessage(
+                    minRequiredFps = minRequiredFps,
+                    maxDetectedFps = normalMaxFps,
+                )
             }
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-                camera.cameraInfo.zoomState.observe(lifecycleOwner) { zs ->
-                    if (zs != null && abs(zs.zoomRatio - lastConfirmedZoomRatio) >= 0.02f) {
-                        lastConfirmedZoomRatio = zs.zoomRatio
-                        _telemetry.update { it.copy(confirmedZoomRatio = zs.zoomRatio) }
-                    }
-                }
-            }
-            Log.i(
-                TAG,
-                "Zoom capabilities: min=$minZoom max=$maxZoom integerZooms=$intZooms initial=${initialZoom}x",
-            )
-
+            Log.w(TAG, "Refusing to start scanner: $reason")
             _telemetry.update {
                 it.copy(
-                    isBound = true,
+                    isBound = false,
                     appliedFpsRange = selectedFpsRange,
-                    supports60Fps = selectedFpsRange != null && selectedFpsRange.upper >= 60,
-                    supportsHighFps = selectedFpsRange != null && selectedFpsRange.upper > 60,
-                    supportsManualExposure = exposureInit.supportsManualExposure,
-                    manualExposureActive = exposureInit.manualExposureActive,
-                    autoExposureRangingActive = exposureInit.autoExposureRangingActive,
-                    currentExposureTimeNs = exposureInit.currentExposureTimeNs,
-                    exposureTimeRangeNs = exposureInit.exposureTimeRangeNs,
-                    currentIso = exposureInit.currentIso,
-                    isoRange = exposureInit.isoRange,
-                    exposureCompensationRange = exposureInit.exposureCompensationRange,
-                    currentExposureCompensationIndex = exposureInit.currentExposureCompensationIndex,
-                    exposureLocked = exposureInit.manualExposureActive,
-                    zoomFactor = initialZoom,
-                    availableZoomFactors = intZooms,
-                    confirmedZoomRatio = initialZoom.toFloat(),
-                    gyroActive = gyro.isHardwareAvailable,
-                    errorMessage = null,
+                    supports60Fps = false,
+                    supportsHighFps = false,
+                    unsupportedFps = true,
+                    maxSupportedFps = normalMaxFps,
+                    errorMessage = reason,
                 )
             }
         } catch (t: Throwable) {
@@ -306,39 +213,304 @@ class CameraCaptureController(
         }
     }
 
-    fun setManualExposureEnabled(enabled: Boolean) =
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun bindNormalCameraX(
+        cameraProvider: ProcessCameraProvider,
+        cameraSelector: CameraSelector,
+        lifecycleOwner: LifecycleOwner,
+        surfaceProvider: Preview.SurfaceProvider,
+        gyro: GyroMotionTracker,
+        config: CameraConfig,
+        selectedFpsRange: Range<Int>,
+        streamMap: android.hardware.camera2.params.StreamConfigurationMap?,
+    ) {
+        val effectiveFps = selectedFpsRange.upper.coerceAtLeast(config.minRequiredFps)
+        val targetFrameDurationNs = 1_000_000_000L / effectiveFps.toLong()
+        Log.i(
+            TAG,
+            "Binding normal CameraX: FPS range=$selectedFpsRange effectiveFps=$effectiveFps targetFrameDurationNs=$targetFrameDurationNs",
+        )
+
+        CameraStreamSelector.calibrateGyroFov(cameraProvider, cameraSelector, gyro)
+        val previewDurationProvider = CameraStreamSelector.previewMinFrameDurationProvider(streamMap)
+        val yuvDurationProvider = CameraStreamSelector.yuvMinFrameDurationProvider(streamMap)
+
+        val targetAspectRatio = CameraStreamSelector.selectPreferredAnalysisAspectRatio(
+            cameraProvider = cameraProvider,
+            cameraSelector = cameraSelector,
+            config = config,
+            targetFps = effectiveFps,
+        )
+        val aspectStrategy = if (targetAspectRatio != null && abs(targetAspectRatio - 16f / 9f) <= 0.08f) {
+            AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
+        } else {
+            AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
+        }
+
+        val previewSelectorBuilder = ResolutionSelector.Builder()
+            .setAspectRatioStrategy(aspectStrategy)
+        if (targetAspectRatio != null) {
+            previewSelectorBuilder.setResolutionFilter { supportedSizes, _ ->
+                val ranked = CameraStreamSelector.rankPreviewSizesForAspect(
+                    supportedSizes = supportedSizes,
+                    targetAspectRatio = targetAspectRatio,
+                    minFrameDurationProvider = previewDurationProvider,
+                    requiredFps = effectiveFps,
+                )
+                Log.i(
+                    TAG,
+                    "Preview sizes (${supportedSizes.size}, targetAspect=${"%.3f".format(targetAspectRatio)}, reqFps=$effectiveFps) -> ranked top=${ranked.take(4)}",
+                )
+                ranked
+            }
+        }
+
+        val previewBuilder = Preview.Builder()
+            .setResolutionSelector(previewSelectorBuilder.build())
+        Camera2Interop.Extender(previewBuilder)
+            .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, selectedFpsRange)
+        val preview = previewBuilder.build().apply {
+            this.surfaceProvider = surfaceProvider
+        }
+
+        val resolutionSelector = ResolutionSelector.Builder()
+            .setAspectRatioStrategy(aspectStrategy)
+            .setResolutionFilter { supportedSizes, _ ->
+                val ranked = CameraStreamSelector.rankAnalysisSizes(
+                    supportedSizes = supportedSizes,
+                    targetShortSidePx = min(config.analysisWidth, config.analysisHeight),
+                    minFrameDurationProvider = yuvDurationProvider,
+                    requiredFps = effectiveFps,
+                )
+                Log.i(
+                    TAG,
+                    "Analysis YUV sizes (${supportedSizes.size}, reqFps=$effectiveFps) -> ranked top=${ranked.take(4)}",
+                )
+                ranked
+            }
+            .build()
+
+        val analysisBuilder = ImageAnalysis.Builder()
+            .setResolutionSelector(resolutionSelector)
+            .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
+            .setBackpressureStrategy(ImageAnalysis.STRATEGY_BLOCK_PRODUCER)
+            .setImageQueueDepth(6)
+
+        Camera2Interop.Extender(analysisBuilder)
+            .setSessionCaptureCallback(captureResultCallback)
+            .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, selectedFpsRange)
+        lastLoggedCaptureSummary = null
+
+        val imageAnalysis = analysisBuilder.build().apply {
+            setAnalyzer(
+                analysisExecutor,
+                OpticalFrameAnalyzer(
+                    onLuminanceFrame = onLuminanceFrame,
+                    onFrameMetrics = { fps, w, h, maxFrameDtNs ->
+                        handleMeasuredFrameMetrics(fps, w, h, System.nanoTime(), maxFrameDtNs)
+                    },
+                    viewportSizeProvider = { viewportWidth to viewportHeight },
+                    gyroDeltaProvider = { rot -> gyro.consumeFrameDelta(rot) },
+                ),
+            )
+        }
+
+        cameraProvider.unbindAll()
+        val camera = cameraProvider.bindToLifecycle(
+            lifecycleOwner,
+            cameraSelector,
+            preview,
+            imageAnalysis,
+        )
+        Log.i(
+            TAG,
+            "Bound streams: preview=${preview.resolutionInfo?.resolution} analysis=${imageAnalysis.resolutionInfo?.resolution}",
+        )
+        boundCamera = camera
+
+        val exposureInit = exposureController.initializeForBoundCamera(
+            camera = camera,
+            config = config,
+            selectedFpsRange = selectedFpsRange,
+            targetFrameDurationNs = targetFrameDurationNs,
+        )
+
+        val zoomStateValue = camera.cameraInfo.zoomState.value
+        val minZoom = zoomStateValue?.minZoomRatio ?: 1f
+        val maxZoom = zoomStateValue?.maxZoomRatio ?: 1f
+        val intZooms = CameraStreamSelector.computeAvailableIntegerZooms(
+            minZoomRatio = minZoom,
+            maxZoomRatio = maxZoom,
+            maxCap = CameraConfig.MAX_INTEGER_ZOOM,
+        )
+        availableIntegerZooms = intZooms
+        val initialZoom = CameraStreamSelector.nearestIntegerZoom(config.zoomFactor.toFloat(), intZooms)
+        currentZoomFactor = initialZoom
+        lastConfirmedZoomRatio = initialZoom.toFloat()
+        gyro.setZoomRatio(initialZoom.toFloat())
+        if (initialZoom > 1 || (zoomStateValue != null && abs(zoomStateValue.zoomRatio - initialZoom.toFloat()) > 0.02f)) {
+            camera.cameraControl.setZoomRatio(initialZoom.toFloat())
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            camera.cameraInfo.zoomState.observe(lifecycleOwner) { zs ->
+                if (zs != null && abs(zs.zoomRatio - lastConfirmedZoomRatio) >= 0.02f) {
+                    lastConfirmedZoomRatio = zs.zoomRatio
+                    _telemetry.update { it.copy(confirmedZoomRatio = zs.zoomRatio) }
+                }
+            }
+        }
+        Log.i(
+            TAG,
+            "Zoom capabilities: min=$minZoom max=$maxZoom integerZooms=$intZooms initial=${initialZoom}x",
+        )
+
+        _telemetry.update {
+            it.copy(
+                isBound = true,
+                appliedFpsRange = selectedFpsRange,
+                supports60Fps = selectedFpsRange.upper >= 60,
+                supportsHighFps = selectedFpsRange.upper > 60,
+                unsupportedFps = false,
+                maxSupportedFps = selectedFpsRange.upper,
+                supportsManualExposure = exposureInit.supportsManualExposure,
+                manualExposureActive = exposureInit.manualExposureActive,
+                autoExposureRangingActive = exposureInit.autoExposureRangingActive,
+                currentExposureTimeNs = exposureInit.currentExposureTimeNs,
+                exposureTimeRangeNs = exposureInit.exposureTimeRangeNs,
+                currentIso = exposureInit.currentIso,
+                isoRange = exposureInit.isoRange,
+                exposureCompensationRange = exposureInit.exposureCompensationRange,
+                currentExposureCompensationIndex = exposureInit.currentExposureCompensationIndex,
+                exposureLocked = exposureInit.manualExposureActive,
+                zoomFactor = initialZoom,
+                availableZoomFactors = intZooms,
+                confirmedZoomRatio = initialZoom.toFloat(),
+                gyroActive = gyro.isHardwareAvailable,
+                errorMessage = null,
+            )
+        }
+    }
+
+    private var lastLoggedMeasuredFps: Float = -1f
+    private var lastLoggedMeasuredFpsNs: Long = 0L
+
+    private fun handleMeasuredFrameMetrics(
+        fps: Float,
+        width: Int,
+        height: Int,
+        timestampNs: Long,
+        maxFrameDtNs: Long,
+    ) {
+        if (lastLoggedMeasuredFps < 0f ||
+            abs(fps - lastLoggedMeasuredFps) >= 10f ||
+            timestampNs - lastLoggedMeasuredFpsNs >= 15_000_000_000L
+        ) {
+            lastLoggedMeasuredFps = fps
+            lastLoggedMeasuredFpsNs = timestampNs
+            Log.i(
+                TAG,
+                String.format(
+                    Locale.US,
+                    "Measured capture rate: %.1f fps (%dx%d, maxDt=%.1fms)",
+                    fps,
+                    width,
+                    height,
+                    maxFrameDtNs / 1_000_000f,
+                ),
+            )
+        }
+        _telemetry.update {
+            it.copy(
+                measuredFps = fps,
+                analysisResolution = "${width}x${height}",
+            )
+        }
+        if (fpsGuardPaused || activeMinRequiredFps < CameraConfig.DEFAULT_MIN_REQUIRED_FPS) return
+        if (lowFpsGuard.recordSample(fps, timestampNs, maxFrameDtNs)) {
+            val reason = if (fps < CameraConfig.MIN_USABLE_MEASURED_FPS) {
+                String.format(
+                    Locale.US,
+                    "Camera capture dropped to %.1f fps (≥ %d fps required for the 40 Hz SmokeSignals Optical clock).",
+                    fps,
+                    activeMinRequiredFps,
+                )
+            } else {
+                String.format(
+                    Locale.US,
+                    "Camera capture is dropping frames (%.1f fps, %.0f ms gaps — smooth ≥ %d fps required for the 40 Hz SmokeSignals Optical clock).",
+                    fps,
+                    maxFrameDtNs / 1_000_000f,
+                    activeMinRequiredFps,
+                )
+            }
+            Log.w(TAG, "Runtime low-FPS guard tripped: $reason")
+            mainHandler.post {
+                stopActiveCapture()
+                _telemetry.update {
+                    it.copy(
+                        isBound = false,
+                        measuredFps = fps,
+                        supports60Fps = false,
+                        unsupportedFps = true,
+                        errorMessage = reason,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun stopActiveCapture() {
+        lastLoggedMeasuredFps = -1f
+        lastLoggedMeasuredFpsNs = 0L
+        boundCamera = null
+        try {
+            activeCameraProvider?.unbindAll()
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun setManualExposureEnabled(enabled: Boolean) {
         exposureController.setManualExposureEnabled(boundCamera, enabled)
+    }
 
-    fun resetAutoExposureRanging() =
+    fun resetAutoExposureRanging() {
         exposureController.resetAutoExposureRanging(boundCamera)
+    }
 
-    fun setManualExposureTimeNs(exposureTimeNs: Long) =
+    fun setManualExposureTimeNs(exposureTimeNs: Long) {
         exposureController.setManualExposureTimeNs(boundCamera, exposureTimeNs)
+    }
 
-    fun setManualExposure(exposureTimeNs: Long, iso: Int) =
+    fun setManualExposure(exposureTimeNs: Long, iso: Int) {
         exposureController.setManualExposure(boundCamera, exposureTimeNs, iso)
+    }
 
-    fun setManualExposurePreset(presetIndex: Int) =
+    fun setManualExposurePreset(presetIndex: Int) {
         exposureController.setManualExposurePreset(boundCamera, presetIndex)
+    }
 
     fun updateSeekExposureHint(
         framePeakNorm: Float,
         frameMedianNorm: Float,
         allowAdjust: Boolean,
         timestampNs: Long,
-    ) = exposureController.updateSeekExposureHint(
-        camera = boundCamera,
-        framePeakNorm = framePeakNorm,
-        frameMedianNorm = frameMedianNorm,
-        allowAdjust = allowAdjust,
-        timestampNs = timestampNs,
-    )
+    ) {
+        exposureController.updateSeekExposureHint(
+            camera = boundCamera,
+            framePeakNorm = framePeakNorm,
+            frameMedianNorm = frameMedianNorm,
+            allowAdjust = allowAdjust,
+            timestampNs = timestampNs,
+        )
+    }
 
-    fun setExposureLocked(locked: Boolean) =
+    fun setExposureLocked(locked: Boolean) {
         exposureController.setExposureLocked(boundCamera, locked)
+    }
 
-    fun setExposureCompensationIndex(index: Int) =
+    fun setExposureCompensationIndex(index: Int) {
         exposureController.setExposureCompensationIndex(boundCamera, index)
+    }
 
     fun setIntegerZoom(zoomFactor: Int): Int {
         val allowed = availableIntegerZooms
@@ -352,9 +524,10 @@ class CameraCaptureController(
 
     fun shutdown() {
         setExposureLocked(false)
+        stopActiveCapture()
+        activeCameraProvider = null
         gyroTracker?.stop()
         gyroTracker = null
-        boundCamera = null
         analysisExecutor.shutdown()
     }
 
@@ -363,6 +536,18 @@ class CameraCaptureController(
 
         internal const val DEFAULT_AUTO_EXPOSURE_STEP_INDEX =
             CameraExposureController.DEFAULT_AUTO_EXPOSURE_STEP_INDEX
+
+        internal fun buildUnsupportedFpsMessage(
+            minRequiredFps: Int,
+            maxDetectedFps: Int,
+        ): String = if (maxDetectedFps > 0) {
+            "This camera only reports up to $maxDetectedFps fps, but at least $minRequiredFps fps is required to decode the 40 Hz SmokeSignals Optical clock."
+        } else {
+            "No rear camera capable of at least $minRequiredFps fps was found (required for the 40 Hz SmokeSignals Optical clock)."
+        }
+
+        internal fun supportsFrameRate(minFrameDurationNs: Long, requiredFps: Int): Boolean =
+            CameraStreamSelector.supportsFrameRate(minFrameDurationNs, requiredFps)
 
         internal fun chooseBestFpsRange(
             availableRanges: List<Range<Int>>,

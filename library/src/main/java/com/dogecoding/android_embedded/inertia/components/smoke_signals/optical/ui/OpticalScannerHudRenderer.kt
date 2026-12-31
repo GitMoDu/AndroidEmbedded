@@ -267,6 +267,7 @@ internal class OpticalScannerHudRenderer(
         val camera = state.camera
 
         val (statusLabel, statusColorRes) = when {
+            camera.unsupportedFps -> "LOW FPS" to R.color.optical_scanner_accent_coral
             pipeline.status == ReceiverStatus.DISARMED -> "PAUSED" to R.color.optical_scanner_text_muted
             pipeline.status == ReceiverStatus.ERROR -> "RETRY" to R.color.optical_scanner_accent_coral
             pipeline.discoveryStage == DiscoveryStage.TRAINING -> "SYNC" to R.color.optical_scanner_accent_amber

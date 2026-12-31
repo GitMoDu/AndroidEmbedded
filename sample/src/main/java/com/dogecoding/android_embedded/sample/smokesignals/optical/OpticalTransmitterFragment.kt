@@ -497,17 +497,38 @@ class OpticalTransmitterFragment : Fragment() {
             binding.timingTelemetryText.visibility = View.VISIBLE
             binding.timingTelemetryText.text = String.format(
                 Locale.US,
-                "cell %d/%d • jitter %.2f ms (max %.2f ms) • HAL %.1f ms",
+                "cell %d/%d • jitter %.2f ms (max %.2f ms) • HAL %.1f ms (max %.1f ms)",
                 s.currentCellIndex,
                 s.totalCells,
                 s.lastTransitionErrorMs,
                 s.maxTransitionJitterMs,
                 s.lastHalCallMs,
+                s.maxHalCallMs,
             )
             binding.transmitButton.text = getString(R.string.tx_stop)
             setComposerInputsEnabled(false)
         } else {
-            if (shouldUseFlashEngine(s) && s.burstsCompleted > 0) {
+            if (shouldUseFlashEngine(s) && s.errorMessage != null) {
+                binding.txPhaseText.text = if (s.flashHalTooSlow) {
+                    "STOPPED • Rear flash HAL too slow"
+                } else {
+                    "STOPPED • Flash error"
+                }
+                binding.timingTelemetryText.visibility = View.VISIBLE
+                binding.timingTelemetryText.text = String.format(
+                    Locale.US,
+                    "cell %d/%d • lag %.1f ms (max %.1f ms) • HAL %.1f ms (max %.1f ms)",
+                    s.currentCellIndex,
+                    s.totalCells,
+                    s.lastTransitionErrorMs,
+                    s.maxTransitionJitterMs,
+                    s.lastHalCallMs,
+                    s.maxHalCallMs,
+                )
+                if (isFullscreen) {
+                    exitFullscreen(stopIfAutoStarted = false)
+                }
+            } else if (shouldUseFlashEngine(s) && s.burstsCompleted > 0) {
                 binding.txPhaseText.text = String.format(
                     Locale.US,
                     "IDLE • Completed %d burst(s)",
@@ -516,12 +537,13 @@ class OpticalTransmitterFragment : Fragment() {
                 binding.timingTelemetryText.visibility = View.VISIBLE
                 binding.timingTelemetryText.text = String.format(
                     Locale.US,
-                    "cell %d/%d • jitter %.2f ms (max %.2f ms) • HAL %.1f ms",
+                    "cell %d/%d • jitter %.2f ms (max %.2f ms) • HAL %.1f ms (max %.1f ms)",
                     s.currentCellIndex,
                     s.totalCells,
                     s.lastTransitionErrorMs,
                     s.maxTransitionJitterMs,
                     s.lastHalCallMs,
+                    s.maxHalCallMs,
                 )
             } else {
                 binding.timingTelemetryText.visibility = View.GONE

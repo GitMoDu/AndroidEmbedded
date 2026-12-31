@@ -967,4 +967,75 @@
             app:backgroundTint="@color/optical_scanner_accent_cyan" />
     </LinearLayout>
 
+    <!-- Unsupported Camera FPS Overlay (blocks < 60 fps capture) -->
+    <LinearLayout
+        android:id="@+id/layout_unsupported_fps_overlay"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:background="@color/optical_scanner_bg"
+        android:clickable="true"
+        android:focusable="true"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:padding="32dp"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent">
+
+        <ImageView
+            android:layout_width="56dp"
+            android:layout_height="56dp"
+            android:contentDescription="@null"
+            android:src="@drawable/optical_scanner_ic_camera"
+            app:tint="@color/optical_scanner_accent_coral" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:gravity="center"
+            android:text="High-Speed Camera Required"
+            android:textColor="@color/optical_scanner_text_primary"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tv_unsupported_fps_detail"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center"
+            android:text="At least 60 fps capture is required to decode the 40 Hz SmokeSignals Optical clock."
+            android:textColor="@color/optical_scanner_text_secondary"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:gravity="center"
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_unsupported_fps_back"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="10dp"
+                android:text="Back"
+                android:textColor="@color/optical_scanner_text_primary"
+                app:strokeColor="@color/optical_scanner_stroke_subtle" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_retry_high_fps"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Retry"
+                android:textColor="@color/optical_scanner_accent_cyan_on"
+                app:backgroundTint="@color/optical_scanner_accent_cyan" />
+        </LinearLayout>
+    </LinearLayout>
+
 </androidx.constraintlayout.widget.ConstraintLayout>

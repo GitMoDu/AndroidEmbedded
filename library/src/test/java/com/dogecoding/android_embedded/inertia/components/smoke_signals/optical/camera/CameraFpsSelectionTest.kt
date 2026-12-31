@@ -310,4 +310,88 @@ class CameraFpsSelectionTest {
             ),
         ).isEqualTo(CameraConfig.EXPOSURE_PRESETS.lastIndex - 1)
     }
+
+    @Test
+    fun supportsFrameRate_distinguishes60FpsFrom30FpsStreamDurations() {
+        assertThat(CameraStreamSelector.supportsFrameRate(16_666_667L, 60)).isTrue()
+        assertThat(CameraStreamSelector.supportsFrameRate(33_333_333L, 60)).isFalse()
+        assertThat(CameraStreamSelector.supportsFrameRate(0L, 60)).isTrue()
+        assertThat(CameraStreamSelector.supportsFrameRate(8_333_333L, 120)).isTrue()
+        assertThat(CameraStreamSelector.supportsFrameRate(16_666_667L, 120)).isFalse()
+    }
+
+    @Test
+    fun lowFpsGuard_ignoresWarmupAndTransientDipsButTripsOnSustainedLowFps() {
+        val guard = LowFpsGuard(
+            minUsableFps = 54f,
+            warmupNs = 2_000_000_000L,
+            sustainedLowNs = 2_500_000_000L,
+        )
+        val s = 1_000_000_000L
+
+        // During warmup (0..2s), low FPS must not trip
+        assertThat(guard.recordSample(29.5f, 1 * s)).isFalse()
+        assertThat(guard.recordSample(29.5f, 2 * s)).isFalse()
+        assertThat(guard.recordSample(29.5f, (2.5 * s).toLong())).isFalse()
+
+        // After warmup (t = 3.0s): starts low streak, recovers at t = 4.5s (< 2.5s) -> no trip
+        assertThat(guard.recordSample(30.0f, 3 * s)).isFalse()
+        assertThat(guard.recordSample(30.0f, (4.5 * s).toLong())).isFalse()
+        assertThat(guard.recordSample(60.0f, 5 * s)).isFalse()
+
+        // Sustained low FPS starting at t = 6.0s -> still false at 8.0s, trips at 8.5s
+        assertThat(guard.recordSample(30.0f, 6 * s)).isFalse()
+        assertThat(guard.recordSample(30.0f, 8 * s)).isFalse()
+        assertThat(guard.recordSample(30.0f, (8.5 * s).toLong())).isTrue()
+        // Stays tripped until reset
+        assertThat(guard.recordSample(120.0f, 9 * s)).isTrue()
+
+        guard.reset()
+        assertThat(guard.recordSample(120.0f, 10 * s)).isFalse()
+    }
+
+    @Test
+    fun lowFpsGuard_tripsOnSustainedFrameDropGapsEvenWhenAverageFpsLooksHigh() {
+        val guard = LowFpsGuard(
+            minUsableFps = 54f,
+            maxUsableFrameDtNs = 28_000_000L,
+            warmupNs = 2_000_000_000L,
+            sustainedLowNs = 2_500_000_000L,
+        )
+        val s = 1_000_000_000L
+
+        assertThat(guard.recordSample(60.0f, 1 * s, maxFrameDtNs = 16_700_000L)).isFalse()
+        assertThat(guard.recordSample(60.0f, 3 * s, maxFrameDtNs = 16_700_000L)).isFalse()
+
+        // Single transient 33ms hiccup followed by clean 16.7ms window must NOT trip
+        assertThat(guard.recordSample(58.0f, 4 * s, maxFrameDtNs = 33_300_000L)).isFalse()
+        assertThat(guard.recordSample(60.0f, 5 * s, maxFrameDtNs = 16_700_000L)).isFalse()
+
+        // Persistent 33.3ms frame-drop gaps across 2.5s straight MUST trip
+        assertThat(guard.recordSample(58.0f, 6 * s, maxFrameDtNs = 33_300_000L)).isFalse()
+        assertThat(guard.recordSample(58.0f, 7 * s, maxFrameDtNs = 33_300_000L)).isFalse()
+        assertThat(guard.recordSample(58.0f, 8 * s, maxFrameDtNs = 33_300_000L)).isFalse()
+        assertThat(guard.recordSample(58.0f, (8.5 * s).toLong(), maxFrameDtNs = 33_300_000L)).isTrue()
+    }
+
+    @Test
+    fun lowFpsGuard_resetsWarmupAfterPauseResumeGap() {
+        val guard = LowFpsGuard(
+            minUsableFps = 54f,
+            warmupNs = 2_000_000_000L,
+            sustainedLowNs = 2_500_000_000L,
+            maxSampleGapNs = 2_000_000_000L,
+        )
+        val s = 1_000_000_000L
+
+        // Warmed up, single low dip right before app pauses
+        assertThat(guard.recordSample(60.0f, 1 * s)).isFalse()
+        assertThat(guard.recordSample(60.0f, 3 * s)).isFalse()
+        assertThat(guard.recordSample(30.0f, 4 * s)).isFalse()
+
+        // 10s gap (app paused and resumed): warmup restarts, must not immediately trip
+        assertThat(guard.recordSample(25.0f, 14 * s)).isFalse()
+        assertThat(guard.recordSample(25.0f, 15 * s)).isFalse()
+        assertThat(guard.recordSample(60.0f, 16 * s)).isFalse()
+    }
 }

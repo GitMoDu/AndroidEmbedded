@@ -101,6 +101,35 @@ class OpticalFlashWaveformTest {
         assertThat(OpticalBurstEncoder.parseHexBytes("ZZ")).isNull()
     }
 
+    @Test
+    fun flashTimingOverrunGuard_allowsFastHalAndIsolatedHiccups() {
+        val guard = FlashTimingOverrunGuard(cellPeriodMs = 25f)
+        repeat(100) { i ->
+            val lagMs = if (i == 10 || i == 50) 18f else 0.3f
+            val halMs = if (i % 2 == 0) 10f else 5f
+            assertThat(guard.recordTransition(scheduleLagMs = lagMs, halCallMs = halMs)).isFalse()
+        }
+        assertThat(guard.consecutiveOverruns).isEqualTo(0)
+        assertThat(guard.peakHalCallMs).isEqualTo(10f)
+    }
+
+    @Test
+    fun flashTimingOverrunGuard_tripsQuicklyOnSlowTorchHalDrift() {
+        val guard = FlashTimingOverrunGuard(cellPeriodMs = 25f)
+        // Simulate Samsung-like HAL: 21 ms ON, 65 ms OFF on 25 ms cells -> lag grows 0 -> 0 -> 40 -> 37 -> 77 ms.
+        assertThat(guard.recordTransition(scheduleLagMs = 0.1f, halCallMs = 21f)).isFalse()
+        assertThat(guard.recordTransition(scheduleLagMs = 0.2f, halCallMs = 65f)).isFalse()
+        assertThat(guard.recordTransition(scheduleLagMs = 40.1f, halCallMs = 22f)).isFalse()
+        assertThat(guard.recordTransition(scheduleLagMs = 37.2f, halCallMs = 65f)).isFalse()
+        assertThat(guard.recordTransition(scheduleLagMs = 77.3f, halCallMs = 21f)).isTrue()
+        assertThat(guard.peakHalCallMs).isEqualTo(65f)
+        assertThat(guard.peakLagMs).isWithin(0.01f).of(77.3f)
+
+        guard.reset()
+        assertThat(guard.consecutiveOverruns).isEqualTo(0)
+        assertThat(guard.peakHalCallMs).isEqualTo(0f)
+    }
+
     private class DecodedBurst(
         val profile: OpticalProfile,
         val payloadBytes: ByteArray,

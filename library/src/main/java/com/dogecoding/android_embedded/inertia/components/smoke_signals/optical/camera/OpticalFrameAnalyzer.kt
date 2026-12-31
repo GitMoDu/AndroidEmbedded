@@ -14,7 +14,7 @@ import com.dogecoding.android_embedded.inertia.components.smoke_signals.optical.
  */
 class OpticalFrameAnalyzer(
     private val onLuminanceFrame: (LuminanceFrame) -> Unit,
-    private val onFrameMetrics: (fps: Float, width: Int, height: Int) -> Unit,
+    private val onFrameMetrics: (fps: Float, width: Int, height: Int, maxFrameDtNs: Long) -> Unit,
     private val viewportSizeProvider: () -> Pair<Int, Int> = { 0 to 0 },
     private val gyroDeltaProvider: (rotationDegrees: Int) -> GyroMotionTracker.FrameMotionDelta = {
         GyroMotionTracker.FrameMotionDelta()
@@ -25,7 +25,10 @@ class OpticalFrameAnalyzer(
     private var reusableUBuffer = ByteArray(0)
     private var reusableVBuffer = ByteArray(0)
     private var windowStartNs = 0L
-    private var framesInWindow = 0
+    private var lastFrameTsNs = 0L
+    private var maxFrameDtNs = 0L
+    private var uniqueFramesInWindow = 0
+    private var lastPixelHash = 0
 
     override fun analyze(imageProxy: ImageProxy) {
         val timestampNs: Long
@@ -34,6 +37,7 @@ class OpticalFrameAnalyzer(
         val rotationDegrees: Int
         val rowStride: Int
         val pixelStride: Int
+        val yByteCount: Int
         var hasChroma = false
         var uvRowStride = 0
         var uvPixelStride = 0
@@ -49,6 +53,7 @@ class OpticalFrameAnalyzer(
             pixelStride = yPlane.pixelStride
             val yBuf = yPlane.buffer
             val yRemaining = yBuf.remaining()
+            yByteCount = yRemaining
             if (reusableYBuffer.size < yRemaining) {
                 reusableYBuffer = ByteArray(yRemaining)
             }
@@ -82,6 +87,8 @@ class OpticalFrameAnalyzer(
             imageProxy.close()
         }
 
+        val isUnique = checkUniqueFrame(reusableYBuffer, yByteCount)
+
         val (viewW, viewH) = viewportSizeProvider()
         val gyro = gyroDeltaProvider(rotationDegrees)
 
@@ -105,23 +112,49 @@ class OpticalFrameAnalyzer(
         )
 
         onLuminanceFrame(frame)
-        updateFpsCounter(timestampNs, width, height)
+        updateFpsCounter(timestampNs, width, height, isUnique)
     }
 
-    private fun updateFpsCounter(timestampNs: Long, width: Int, height: Int) {
+    private fun checkUniqueFrame(yBytes: ByteArray, length: Int): Boolean {
+        var h = 17
+        var minY = 255
+        var maxY = 0
+        var i = 0
+        while (i < length) {
+            val v = yBytes[i].toInt() and 0xFF
+            if (v < minY) minY = v
+            if (v > maxY) maxY = v
+            h = h * 31 + v
+            i += 128
+        }
+        val isUniform = (maxY - minY) < 2
+        val isUnique = isUniform || (h != lastPixelHash)
+        lastPixelHash = h
+        return isUnique
+    }
+
+    private fun updateFpsCounter(timestampNs: Long, width: Int, height: Int, isUnique: Boolean) {
+        if (lastFrameTsNs > 0L && timestampNs > lastFrameTsNs) {
+            val dt = timestampNs - lastFrameTsNs
+            if (dt > maxFrameDtNs) maxFrameDtNs = dt
+        }
+        lastFrameTsNs = timestampNs
+
         if (windowStartNs == 0L) {
             windowStartNs = timestampNs
-            framesInWindow = 0
+            uniqueFramesInWindow = 0
+            maxFrameDtNs = 0L
             return
         }
 
-        framesInWindow++
+        if (isUnique) uniqueFramesInWindow++
         val elapsedNs = timestampNs - windowStartNs
         if (elapsedNs >= FPS_REPORT_INTERVAL_NS) {
-            val fps = framesInWindow * 1_000_000_000f / elapsedNs.toFloat()
-            onFrameMetrics(fps, width, height)
+            val effectiveFps = uniqueFramesInWindow * 1_000_000_000f / elapsedNs.toFloat()
+            onFrameMetrics(effectiveFps, width, height, maxFrameDtNs)
             windowStartNs = timestampNs
-            framesInWindow = 0
+            uniqueFramesInWindow = 0
+            maxFrameDtNs = 0L
         }
     }
 

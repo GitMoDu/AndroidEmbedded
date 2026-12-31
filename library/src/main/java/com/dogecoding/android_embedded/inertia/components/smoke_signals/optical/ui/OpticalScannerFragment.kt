@@ -101,13 +101,14 @@ open class OpticalScannerFragment : Fragment() {
             binding.layoutCaptureCardSlot.visibility = View.GONE
         }
 
-        // Keep ImageAnalysis fillCenter viewport transform synced to exact PreviewView pixels.
-        binding.previewView.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+        // Keep fillCenter viewport transform synced to exact viewfinder container pixels
+        // (shared by both CameraX PreviewView and Camera2 high-speed TextureView).
+        binding.viewfinderContainer.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
             scannerViewModel.updateViewportSize(v.width, v.height)
         }
-        binding.previewView.post {
-            _binding?.previewView?.let { pv ->
-                scannerViewModel.updateViewportSize(pv.width, pv.height)
+        binding.viewfinderContainer.post {
+            _binding?.viewfinderContainer?.let { vf ->
+                scannerViewModel.updateViewportSize(vf.width, vf.height)
             }
         }
 
@@ -273,6 +274,16 @@ open class OpticalScannerFragment : Fragment() {
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
 
+        binding.btnUnsupportedFpsBack.setOnClickListener {
+            onNavigateBack()
+        }
+
+        binding.btnRetryHighFps.setOnClickListener {
+            cameraBound = false
+            binding.layoutUnsupportedFpsOverlay.visibility = View.GONE
+            bindCameraIfPermitted()
+        }
+
         binding.switchAutoTrack.setOnCheckedChangeListener { _, isChecked ->
             if (suppressControlCallbacks) return@setOnCheckedChangeListener
             scannerViewModel.setAutoTrackingEnabled(isChecked)
@@ -391,6 +402,18 @@ open class OpticalScannerFragment : Fragment() {
         val ctx = requireContext()
         val pipeline = state.pipeline
         val camera = state.camera
+
+        val unsupportedVis = if (camera.unsupportedFps) View.VISIBLE else View.GONE
+        if (binding.layoutUnsupportedFpsOverlay.visibility != unsupportedVis) {
+            binding.layoutUnsupportedFpsOverlay.visibility = unsupportedVis
+        }
+        if (camera.unsupportedFps) {
+            val detail = camera.errorMessage
+                ?: "At least 60 fps capture is required to decode the 40 Hz SmokeSignals Optical clock."
+            if (binding.tvUnsupportedFpsDetail.text != detail) {
+                binding.tvUnsupportedFpsDetail.text = detail
+            }
+        }
 
         binding.blobOverlayView.updateState(
             newRegions = pipeline.regions,
